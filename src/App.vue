@@ -89,6 +89,40 @@ const isAuxWindow = computed(
 
 /** 是否可以渲染主应用 */
 const canRender = computed(() => isAuxWindow.value || auth.authed)
+
+/**
+ * 登录状态一变，开屏状态必须跟着归位。
+ *
+ * 问题现象：
+ *   · 登录后进入平台（showSplash = false）
+ *   · 退出登录 → 只清了凭证、跳回登录页，showSplash 仍是 false
+ *   · 再登录另一个账号 → 页面闪一下就直接进会议页，跳过模式选择
+ *   · 主屏也不会回到等待界面（它收到的是「已进入」状态）
+ *
+ * 这里在「从未登录变成已登录」时显式把 showSplash 置回 true，
+ * 保证每次登录成功都先看到模式选择。
+ */
+watch(
+  () => auth.authed,
+  (now, before) => {
+    if (now && !before) {
+      // 新登录：回到开屏（模式选择），并确保主屏回到等待态
+      showSplash.value = true
+      sync.closeMain()
+    }
+    if (!now && before) {
+      /*
+       * 退出登录：主屏必须回到等待界面。
+       *
+       * closeMain() 会把 mainEntered 置 false 并广播 system-exit，
+       * 主屏收到后回到「等待控制台」的欢迎画面。
+       * 否则它会一直停在上一个账号的会议画面上。
+       */
+      sync.closeMain()
+      showSplash.value = true
+    }
+  }
+)
 const route = useRoute()
 const router = useRouter()
 const showSplash = ref(true)

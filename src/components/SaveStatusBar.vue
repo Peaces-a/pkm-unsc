@@ -53,7 +53,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useDialog, useMessage } from 'naive-ui'
 import Icon from '@/components/Icon.vue'
 import { markJustReset } from '@/core/mode'
-import { RouterLink, useRouter } from 'vue-router'
+import { RouterLink } from 'vue-router'
 import { useAuthStore } from '@/stores/useAuthStore'
 import { SAVE_NOTICE_EVERY, useConferenceStore } from '@/stores/useConferenceStore'
 import { useSyncStore } from '@/stores/useSyncStore'
@@ -62,7 +62,7 @@ const conference = useConferenceStore()
 const message = useMessage()
 const dialog = useDialog()
 const auth = useAuthStore()
-const router = useRouter()
+
 
 /** 退出登录：清凭证后回登录页 */
 async function onLogout(): Promise<void> {
@@ -73,11 +73,28 @@ async function onLogout(): Promise<void> {
     negativeText: '取消',
     onPositiveClick: async () => {
       /*
-       * 冻结保存：退出时页面会跳转，pagehide 会把当前内存状态写回，
-       * 但不是问题 —— 这里要保留数据，所以不冻结，只清登录凭证。
+       * 退出登录必须整页重载，不能只 router.replace('/login')。
+       *
+       * 原因：showSplash、投屏状态、主屏窗口的「已进入」标记
+       * 都是模块级单例，只换路由它们不会归零 ——
+       *   ① 主屏停在会议画面，不回到等待界面
+       *   ② 再登录另一个账号时，showSplash 仍是 false，
+       *      页面闪一下就直接进会议页，跳过模式选择
+       *
+       * 会议数据已持久化，重载不会丢。
        */
       await auth.logout()
-      router.replace('/login')
+
+      // 关掉主屏副窗口，避免它继续显示上一个账号的会议画面
+      try {
+        const mainWin = window.open('', 'pkm-main-screen')
+        mainWin?.close()
+      } catch {
+        /* 跨域或已被拦截，忽略 */
+      }
+
+      // 整页重载到干净起点
+      window.location.replace(window.location.pathname)
     },
   })
 }
