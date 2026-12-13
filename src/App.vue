@@ -7,9 +7,16 @@
     <n-message-provider>
       <n-dialog-provider>
         <n-notification-provider>
-          <div class="h-full">
-            <RouterView />
+          <!--
+            登录门禁：未登录时只渲染登录页，不挂载主应用。
+            主屏 / 话术库等副窗口（auxWindow）不拦截 ——
+            它们由已登录的控制台通过 window.open 打开，属于受信窗口。
+          -->
+          <div v-if="authGateReady" class="h-full">
+            <RouterView v-if="canRender" />
+            <LoginView v-else />
           </div>
+          <div v-else class="h-full" />
           <!--
             角色判定完成前（roleReady=false）先不渲染开屏：
             否则首帧按「等待态」布局渲染，路由就绪后又切成「选择页」布局，
@@ -41,6 +48,8 @@ import {
   type GlobalThemeOverrides,
 } from 'naive-ui'
 import SplashScreen from '@/components/SplashScreen.vue'
+import LoginView from '@/views/LoginView.vue'
+import { useAuthStore } from '@/stores/useAuthStore'
 import { useConferenceStore } from '@/stores/useConferenceStore'
 import { useSyncStore } from '@/stores/useSyncStore'
 import { useDraftStore } from '@/stores/useDraftStore'
@@ -51,6 +60,28 @@ import { MAIN_WINDOW_TARGET, openAppWindow } from '@/core/utils'
 
 const conference = useConferenceStore()
 const sync = useSyncStore()
+const auth = useAuthStore()
+
+/* ---------------- 登录门禁 ---------------- */
+
+/** 鉴权检查是否已完成（避免首帧闪一下登录页） */
+const authGateReady = ref(false)
+
+/**
+ * 副窗口（主屏 / 话术库 / 小游戏 / 鸣谢）不要求登录：
+ * 它们由已登录的控制台打开，且本身是只读展示窗口。
+ */
+const isAuxWindow = computed(
+  () =>
+    route.path.startsWith('/main') ||
+    route.path.startsWith('/main-screen') ||
+    route.path.startsWith('/scripts') ||
+    route.path.startsWith('/game') ||
+    route.path.startsWith('/thanks')
+)
+
+/** 是否可以渲染主应用 */
+const canRender = computed(() => isAuxWindow.value || auth.authed)
 const route = useRoute()
 const router = useRouter()
 const showSplash = ref(true)
@@ -77,6 +108,19 @@ onMounted(async () => {
   // 等路由就绪后再判断角色，避免主屏被误判为控制台而卡在开屏
   await router.isReady()
   roleReady.value = true
+
+  /*
+   * 登录校验。
+   * 副窗口（主屏等）跳过 —— 它们不参与鉴权，也不该因为没登录而白屏。
+   * 检查完成后 authGateReady 置 true，界面才渲染，
+   * 避免「先闪一下登录页、再跳回主界面」。
+   */
+  if (isAuxWindow.value) {
+    authGateReady.value = true
+  } else {
+    await auth.check()
+    authGateReady.value = true
+  }
   /*
    * 刚重置过：照常水合（读到的已是空存档），
    * 但保持保存冻结，避免任何初始化写入把旧数据带回来。

@@ -10,7 +10,11 @@
     "typecheck": "vue-tsc -b --force",
     "test": "vitest run",
     "test:watch": "vitest",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "build:web": "vue-tsc -b && vite build",
+    "build:electron": "vue-tsc -b && vite build --mode electron",
+    "electron:dev": "npm run build:electron && electron .",
+    "electron:build": "npm run build:electron && electron-builder --win"
   },
   "dependencies": {
     "@vueuse/core": "^15.0.0",
@@ -19,6 +23,7 @@
     "echarts": "^6.1.0",
     "file-saver": "^2.0.5",
     "gsap": "^3.15.0",
+    "ioredis": "^6.1.1",
     "mammoth": "^1.12.3",
     "naive-ui": "^2.45.3",
     "pinia": "^4.0.3",
@@ -29,12 +34,17 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
+    "@types/bcryptjs": "^2.4.6",
     "@types/file-saver": "^2.0.7",
     "@types/node": "^24.13.3",
     "@types/three": "^0.186.0",
+    "@vercel/node": "^40.0.0",
     "@vitejs/plugin-vue": "^6.0.8",
     "@vue/tsconfig": "^0.9.1",
     "autoprefixer": "^10.6.1",
+    "bcryptjs": "^3.0.3",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "jsdom": "^29.1.1",
     "postcss": "^8.5.28",
     "tailwindcss": "^3.4.17",
@@ -42,5 +52,40 @@
     "vite": "^8.3.0",
     "vitest": "^5.0.1",
     "vue-tsc": "^3.3.11"
+  },
+  "main": "electron/main.cjs",
+  "build": {
+    "appId": "com.pkm.unsc",
+    "productName": "PKMUN",
+    "copyright": "PKMUN 通用会议主持系统",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "PKMUN-Setup-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "PKMUN"
+    }
   }
 }

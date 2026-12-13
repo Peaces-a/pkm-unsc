@@ -4,6 +4,21 @@ import { isUnsc } from '@/core/mode'
 
 const routes: RouteRecordRaw[] = [
   { path: '/', redirect: '/control/rollcall' },
+  /*
+   * 登录页与账号管理页不在控制台布局内：
+   * 登录页需要独占全屏，管理页虽然挂在控制台里更顺手，
+   * 但它依赖云端接口，独立成页更容易在未登录时拦截。
+   */
+  {
+    path: '/login',
+    name: 'login',
+    component: () => import('@/views/LoginView.vue'),
+  },
+  {
+    path: '/admin',
+    name: 'admin',
+    component: () => import('@/views/AdminView.vue'),
+  },
   {
     path: '/control',
     component: ControlPanelView,

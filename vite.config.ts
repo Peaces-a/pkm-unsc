@@ -109,11 +109,17 @@ function pkmSyncApi(): Plugin {
 }
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [vue(), pkmSaveApi(), pkmSyncApi()],
+  /*
+   * Electron 打包后页面以 file:// 协议加载，
+   * 必须用相对路径 base，否则 /assets/xxx.js 会被解析成磁盘根目录。
+   * 用 mode 区分：vite build --mode electron
+   */
+  base: mode === 'electron' ? './' : '/',
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
-})
+}))
