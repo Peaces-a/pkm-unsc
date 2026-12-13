@@ -94,6 +94,56 @@ const GROUND_PAD = 46
 const GRAVITY = 0.72
 const JUMP_V = -12.6
 
+/* ---------- 难度曲线参数 ----------
+ * 旧实现的问题：速度每 900 距离涨 1（上限 14），
+ * 而障碍生成间隔除以 (speed / 5) —— 速度越快间隔越短，
+ * 两者相乘让「障碍间距」恒定 450px，但「一次跳跃的距离」随速度线性增长。
+ *
+ * 实测：600 分时余量只剩 42px，800 分后跳跃距离超过障碍间距，
+ *       变成物理上不可能通过（必死）。
+ *
+ * 现在改为：
+ *   · 速度增长更缓，上限更低（5 → 8.5）
+ *   · 障碍间距按「跳跃距离 + 安全余量」动态计算，永远留可反应的空间
+ *   · 高分时只靠间隙变化制造压力，不靠缩短间距
+ */
+/** 起始速度 */
+const SPEED_MIN = 5
+/** 极限速度：比原来 14 低很多，仍然看得出变快 */
+const SPEED_MAX = 8.5
+/** 速度增长的距离系数：从 900 调到 2600，涨速约为原来的 1/3 */
+const SPEED_RAMP = 2600
+
+/** 一次完整跳跃的滞空帧数（vy 从 -JUMP_V 到 +JUMP_V） */
+const AIR_FRAMES = (2 * Math.abs(JUMP_V)) / GRAVITY
+
+/**
+ * 生成下一个障碍前要等的帧数。
+ *
+ * 不用「固定帧数 ÷ 速度倍率」，而是先算出「至少要多大的间距」，
+ * 再换算成当前速度下的帧数 —— 这样无论速度多快，
+ * 障碍之间永远留得下一次起跳 + 反应时间的空间。
+ */
+function nextSpawnFrames(currentSpeed: number): number {
+  // 一次跳跃在这段时间内前进的距离
+  const jumpDist = currentSpeed * AIR_FRAMES
+  // 安全余量：速度越快给得越多（反应时间按距离算才公平）
+  const safety = 90 + currentSpeed * 14
+
+  /*
+   * 随机间隙 + 节奏起伏。
+   * 越是接近速度上限，随机范围越窄（避免忽快忽慢打乱手感），
+   * 但用一个低频正弦制造「密一段、疏一段」的呼吸感，
+   * 让长时间游玩不至于变成机械重复。
+   */
+  const t = performance.now() / 1000
+  const breathe = 1 + 0.22 * Math.sin(t * 0.35)
+  const jitterMax = Math.max(40, 150 - (currentSpeed - SPEED_MIN) * 24)
+
+  const gap = jumpDist + safety * breathe + Math.random() * jitterMax
+  return gap / currentSpeed
+}
+
 const dino = { x: 60, w: 46, h: 48, duckH: 28, y: 0, vy: 0, onGround: true, ducking: false }
 let obstacles: { x: number; w: number; h: number; y: number }[] = []
 let clouds: { x: number; y: number; s: number }[] = []
@@ -108,7 +158,7 @@ function groundY(): number {
 function reset(): void {
   obstacles = []
   clouds = []
-  speed = 5
+  speed = SPEED_MIN
   distance = 0
   spawnTimer = 40
   score.value = 0
@@ -193,7 +243,7 @@ function gameOver(): void {
 }
 
 function update(dt: number): void {
-  speed = Math.min(14, 5 + distance / 900)
+  speed = Math.min(SPEED_MAX, SPEED_MIN + distance / SPEED_RAMP)
   distance += speed * dt
   score.value = Math.floor(distance / 10)
 
@@ -214,7 +264,7 @@ function update(dt: number): void {
     const h = 34 + Math.random() * 36
     const w = 18 + Math.random() * 22
     obstacles.push({ x: W + 24, w, h, y: groundY() - h })
-    spawnTimer = (55 + Math.random() * 70) / (speed / 5)
+    spawnTimer = nextSpawnFrames(speed)
   }
   for (const o of obstacles) o.x -= speed * dt
   obstacles = obstacles.filter((o) => o.x + o.w > -24)
