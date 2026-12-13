@@ -6,7 +6,6 @@
  * · 登录成功签发 HMAC-SHA256 Token，默认 10 小时有效
  * ============================================================ */
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import Redis from 'ioredis'
 
 /** Token 有效期：10 小时（客户端断网时按此判断） */
 export const TOKEN_TTL_MS = 10 * 60 * 60 * 1000
@@ -100,7 +99,9 @@ function redisUrl(): string {
 
 let client: Redis | null = null
 
-function connect(): Promise<Redis> {
+async function connect(): Promise<any> {
+  const mod = await import("ioredis")
+  const Redis = (mod as any).default ?? mod
   return new Promise((resolve, reject) => {
     const c = new Redis(redisUrl(), {
       connectTimeout: 6000,
