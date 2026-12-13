@@ -4,6 +4,12 @@
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
     "types": ["vite/client"],
     "allowArbitraryExtensions": true,
+    /*
+     * 只做类型检查，绝不产出文件。
+     * 缺少这一项时，vue-tsc -b 会在 src/ 里生成 *.vue.js 与 *.vue.d.ts，
+     * 既污染源码目录，也会被误提交进仓库。
+     */
+    "noEmit": true,
     "paths": {
       "@/*": ["./src/*"]
     },

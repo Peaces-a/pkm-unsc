@@ -44,3 +44,9 @@ CO_
 
 # Electron 打包产物（体积大，不入库）
 release/
+
+# vue-tsc 误生成（noEmit 生效后不会再出现，保留防止回归）
+*.vue.js
+*.vue.d.ts
+*.ts.js
+*.ts.d.ts
