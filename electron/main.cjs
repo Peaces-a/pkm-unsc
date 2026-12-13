@@ -187,7 +187,17 @@ ipcMain.handle('open-window', async (_e, hash) => {
       return { ok: true }
     }
     screenWin = new BrowserWindow({
-      fullscreen: true,
+      /*
+       * 默认窗口化，不直接全屏。
+       *
+       * 会议开始前主席通常要先摆窗口（拖到投影屏、调整大小），
+       * 一上来就全屏会挡住桌面，反而更难操作。
+       * 需要全屏时按 F11，或点主屏右下角的「全屏」按钮。
+       */
+      width: 1280,
+      height: 800,
+      minWidth: 960,
+      minHeight: 600,
       autoHideMenuBar: true,
       backgroundColor: '#101216',
       title: 'PKMUN 主屏幕',
@@ -219,9 +229,14 @@ ipcMain.handle('open-main-screen', async () => {
     return { ok: true }
   }
   screenWin = new BrowserWindow({
-    fullscreen: true,
+    // 与 open-window 保持一致：默认窗口化，全屏由用户主动触发
+    width: 1280,
+    height: 800,
+    minWidth: 960,
+    minHeight: 600,
     autoHideMenuBar: true,
     backgroundColor: '#101216',
+    title: 'PKMUN 主屏幕',
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
