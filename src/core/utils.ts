@@ -29,8 +29,24 @@ export function fmtDate(ts: number): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
 }
 
+/**
+ * 静态资源基址。
+ *
+ * 浏览器里用 '/'（绝对路径）；
+ * Electron 打包后页面以 file:// 加载，'/flags/...' 会被解析成磁盘根目录
+ * 而全部 404 —— 这是「软件里看不到国旗」的直接原因。
+ * Electron 构建时 vite 的 base 是 './'，用 import.meta.env.BASE_URL 就能拿到。
+ */
+const ASSET_BASE = import.meta.env.BASE_URL || '/'
+
+/** 把站内绝对路径转成当前基址下的相对路径 */
+function asset(p: string): string {
+  const rel = p.replace(/^\//, '')
+  return ASSET_BASE === '/' ? '/' + rel : ASSET_BASE + rel
+}
+
 /** 联合国旗（本地资源：无国旗时统一兜底，现场断网也能显示） */
-export const UN_FLAG_URL = '/flag-un.svg'
+export const UN_FLAG_URL = asset('flag-un.svg')
 
 /** 本地国旗尺寸档位：public/flags/w{40,80,160,320}/<码>.png */
 export const FLAG_SIZES = [40, 80, 160, 320] as const
@@ -54,10 +70,10 @@ export function flagUrl(code: string, width = 40): string {
 
   // 用户从 public/flags 里挑的文件（带路径或扩展名）
   if (c.includes('/') || /\.(png|jpe?g|svg|webp|gif)$/i.test(c)) {
-    return c.startsWith('/') ? c : `/flags/${c}`
+    return asset(c.startsWith('/') ? c.slice(1) : `flags/${c}`)
   }
 
-  return `/flags/w${size}/${c}.png`
+  return asset(`flags/w${size}/${c}.png`)
 }
 
 /**
@@ -87,8 +103,23 @@ export function openAppWindow(
   features = 'popup=yes,width=1180,height=840',
   target = '_blank'
 ): Window | null {
-  const base = `${window.location.origin}${window.location.pathname}`
   const hash = routePath.startsWith('#') ? routePath : `#${routePath}`
+
+  /*
+   * Electron 环境：交给主进程开原生窗口。
+   *
+   * 打包后页面是 file://，window.open 会走 Electron 的
+   * setWindowOpenHandler —— 那里只放行外链到系统浏览器，
+   * 站内路由一律 deny，所以「打开主屏」在客户端里没有任何反应。
+   * 主屏又必须是独立全屏窗口，只能由主进程创建。
+   */
+  const bridge = (window as unknown as { pkm?: { openWindow?: (h: string) => Promise<void> } }).pkm
+  if (bridge?.openWindow) {
+    void bridge.openWindow(hash)
+    return null
+  }
+
+  const base = `${window.location.origin}${window.location.pathname}`
   return window.open(`${base}${hash}`, target, features)
 }
 

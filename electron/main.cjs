@@ -9,6 +9,47 @@ const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 
+/*
+ * 崩溃日志：打包后没有控制台，Electron 静默退出时无从排查。
+ * 把主进程的异常写到 userData 目录，方便定位。
+ */
+function logCrash(where, err) {
+  try {
+    const dir = app.getPath('userData')
+    fs.mkdirSync(dir, { recursive: true })
+    const line = '[' + new Date().toISOString() + '] ' + where + ': ' +
+      (err && err.stack ? err.stack : String(err)) + String.fromCharCode(10)
+    fs.appendFileSync(path.join(dir, 'crash.log'), line, 'utf8')
+  } catch {
+    /* 连日志都写不了就放弃 */
+  }
+}
+
+/**
+ * 诊断日志：打包后没有控制台，把启动各阶段写进 userData/diag.log，
+ * 用来定位「进程退出码 0 但窗口没出现」这类静默失败。
+ */
+function diag(msg) {
+  try {
+    const dir = app.getPath('userData')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.appendFileSync(
+      path.join(dir, 'diag.log'),
+      '[' + new Date().toISOString() + '] ' + msg + String.fromCharCode(10),
+      'utf8'
+    )
+  } catch {
+    /* 忽略 */
+  }
+}
+
+process.on('uncaughtException', (e) => {
+  logCrash('uncaughtException', e)
+  // 不直接退出，让 Electron 记录完整错误
+  throw e
+})
+process.on('unhandledRejection', (e) => logCrash('unhandledRejection', e))
+
 /**
  * 云端 API 地址。
  * 默认值就是线上正式域名；换域名时改这一行，或打包时用环境变量覆盖：
@@ -130,6 +171,47 @@ ipcMain.handle('auth:logout', async () => {
   return { ok: true }
 })
 
+/**
+ * 打开站内路由窗口（浏览器 window.open 的替代）。
+ *
+ * hash 形如 '#/main' 或 '#/scripts'。
+ * 主屏用全屏，其他用普通可调窗口。
+ */
+ipcMain.handle('open-window', async (_e, hash) => {
+  const h = String(hash || '').startsWith('#') ? String(hash) : '#' + String(hash || '')
+  const isMain = h.startsWith('#/main')
+  if (isMain) {
+    /* 主屏复用同一个窗口，重复点击不叠窗 */
+    if (screenWin && !screenWin.isDestroyed()) {
+      screenWin.focus()
+      return { ok: true }
+    }
+    screenWin = new BrowserWindow({
+      fullscreen: true,
+      autoHideMenuBar: true,
+      backgroundColor: '#101216',
+      title: 'PKMUN 主屏幕',
+      webPreferences: { contextIsolation: true, nodeIntegration: false },
+    })
+    await screenWin.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), { hash: h.slice(1) })
+    screenWin.on('closed', () => {
+      screenWin = null
+    })
+    return { ok: true }
+  }
+
+  /* 话术库 / 小游戏等：普通窗口 */
+  const w = new BrowserWindow({
+    width: 1180,
+    height: 840,
+    autoHideMenuBar: true,
+    backgroundColor: '#f7f7f7',
+    webPreferences: { contextIsolation: true, nodeIntegration: false },
+  })
+  await w.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), { hash: h.slice(1) })
+  return { ok: true }
+})
+
 /** 主屏：独立全屏窗口 */
 ipcMain.handle('open-main-screen', async () => {
   if (screenWin && !screenWin.isDestroyed()) {
@@ -174,7 +256,12 @@ function createMainWindow() {
     },
   })
 
-  mainWin.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
+  const indexPath = path.join(__dirname, '..', 'dist', 'index.html')
+  diag('loadFile: ' + indexPath + ' exists=' + fs.existsSync(indexPath))
+  mainWin
+    .loadFile(indexPath)
+    .then(() => diag('loadFile OK'))
+    .catch((e) => diag('loadFile FAIL: ' + (e && e.message ? e.message : String(e))))
 
   // 外链用系统浏览器打开，不在应用内导航
   mainWin.webContents.setWindowOpenHandler(({ url }) => {
@@ -189,12 +276,15 @@ function createMainWindow() {
 }
 
 app.whenReady().then(() => {
+  diag('app ready, creating window')
   createMainWindow()
+  diag('window created: ' + (mainWin ? mainWin.id : 'null'))
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow()
   })
 })
 
 app.on('window-all-closed', () => {
+  diag('window-all-closed -> quitting')
   if (process.platform !== 'darwin') app.quit()
 })

@@ -15,4 +15,12 @@ contextBridge.exposeInMainWorld('pkm', {
   logout: () => ipcRenderer.invoke('auth:logout'),
   /** 打开主屏全屏窗口 */
   openMainScreen: () => ipcRenderer.invoke('open-main-screen'),
+  /**
+   * 打开站内路由的新窗口。
+   *
+   * 打包后页面是 file://，window.open 会命中主进程的
+   * setWindowOpenHandler（只放行外链），站内路由全被 deny。
+   * 所以站内开窗统一走这个桥，由主进程创建原生窗口。
+   */
+  openWindow: (hash) => ipcRenderer.invoke('open-window', hash),
 })
