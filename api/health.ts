@@ -1,54 +1,61 @@
-/* GET /api/health → 环境与依赖诊断（每步单独 try/catch，报告具体失败点） */
+/* GET /api/health — 完全自包含的诊断 */
+import { createHmac } from 'node:crypto'
+import bcrypt from 'bcryptjs'
+import Redis from 'ioredis'
 
-export default async function handler(req: any, res: any) {
-  const steps: Record<string, string> = {}
+const CORS = { 'Access-Control-Allow-Origin': '*' }
 
-  // 1) 原生模块
+export default async function handler(req, res) {
+  const steps = {}
+
   try {
-    const { createHmac } = await import('node:crypto')
     createHmac('sha256', 'x').update('y').digest('hex')
     steps.crypto = 'ok'
   } catch (e) {
     steps.crypto = 'FAIL: ' + (e instanceof Error ? e.message : String(e))
   }
 
-  // 2) 本地模块
-  let auth: any = null
   try {
-    auth = await import('./lib/auth')
-    steps.auth = 'ok'
-  } catch (e) {
-    steps.auth = 'FAIL: ' + (e instanceof Error ? e.message : String(e))
-  }
-
-  // 3) ioredis
-  try {
-    const m = await import('ioredis')
-    steps.ioredis = typeof (m as any).default === 'function' ? 'ok' : 'bad-export'
+    steps.ioredis = typeof Redis === 'function' ? 'ok' : 'bad-export'
   } catch (e) {
     steps.ioredis = 'FAIL: ' + (e instanceof Error ? e.message : String(e))
   }
 
-  // 4) bcryptjs
   try {
-    const m = await import('bcryptjs')
-    steps.bcryptjs = typeof (m as any).default?.hash === 'function' ? 'ok' : 'bad-export'
+    steps.bcryptjs = typeof bcrypt?.hash === 'function' ? 'ok' : 'bad-export'
   } catch (e) {
     steps.bcryptjs = 'FAIL: ' + (e instanceof Error ? e.message : String(e))
   }
 
-  // 5) 签名/校验闭环
-  if (auth) {
-    try {
-      const token = auth.signToken({ u: 'diag', exp: Date.now() + 60000, role: 'admin' })
-      const payload = auth.verifyToken(token)
-      steps.signToken = payload?.u === 'diag' ? 'ok' : 'FAIL: 校验不通过'
-    } catch (e) {
-      steps.signToken = 'FAIL: ' + (e instanceof Error ? e.message : String(e))
-    }
+  // 实际连一次 Redis
+  try {
+    if (!process.env.REDIS_URL) throw new Error('REDIS_URL 未配置')
+    const c = new Redis(process.env.REDIS_URL, {
+      connectTimeout: 6000,
+      maxRetriesPerRequest: 1,
+      retryStrategy: (t) => (t > 2 ? null : 500),
+      keepAlive: 10000,
+    })
+    c.on('error', () => {})
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('连接超时')), 6000)
+      c.once('ready', () => {
+        clearTimeout(timer)
+        resolve()
+      })
+      c.once('error', (e) => {
+        clearTimeout(timer)
+        reject(e)
+      })
+    })
+    const keys = await c.keys('user:*')
+    steps.redis = 'ok (' + keys.length + ' 个账号)'
+    c.disconnect()
+  } catch (e) {
+    steps.redis = 'FAIL: ' + (e instanceof Error ? e.message : String(e))
   }
 
-  res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+  res.writeHead(200, { ...CORS, 'Content-Type': 'application/json; charset=utf-8' })
   res.end(
     JSON.stringify(
       {
