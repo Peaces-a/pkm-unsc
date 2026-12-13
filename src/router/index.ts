@@ -15,11 +15,6 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/LoginView.vue'),
   },
   {
-    path: '/admin',
-    name: 'admin',
-    component: () => import('@/views/AdminView.vue'),
-  },
-  {
     path: '/control',
     component: ControlPanelView,
     children: [
@@ -94,6 +89,17 @@ const routes: RouteRecordRaw[] = [
         name: 'minutes',
         alias: '/minutes',
         component: () => import('@/views/MinutesView.vue'),
+      },
+      /*
+       * 账号管理放在控制台布局内：
+       * 它是「设置类」页面，与席位、数据管理同级，
+       * 独立成页会丢掉侧栏，用户离开后无处可去。
+       */
+      {
+        path: 'admin',
+        name: 'admin',
+        alias: '/admin',
+        component: () => import('@/views/AdminView.vue'),
       },
     ],
   },
