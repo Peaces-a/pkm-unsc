@@ -108,9 +108,120 @@ function pkmSyncApi(): Plugin {
   }
 }
 
+
+
+/**
+ * 读取 .env.local 到 process.env。
+ *
+ * Vite 只把 VITE_ 前缀的变量注入前端，
+ * 但 API 需要 REDIS_URL / PKM_SECRET 这类服务端密钥，
+ * 它们不会自动进入 process.env —— 所以这里手动加载一次。
+ */
+function loadServerEnv(root: string): void {
+  for (const file of ['.env.local', '.env']) {
+    const p = path.join(root, file)
+    if (!fs.existsSync(p)) continue
+    for (const line of fs.readFileSync(p, 'utf8').split('\n')) {
+      const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/)
+      if (!m) continue
+      const key = m[1]
+      const val = m[2].replace(/^["']|["']$/g, '')
+      // .env.local 优先：已存在则不覆盖
+      if (!process.env[key]) process.env[key] = val
+    }
+  }
+}
+
+/**
+ * 开发期 API 插件：把 ./api/*.ts 挂到 /api/*
+ *
+ * 生产环境由 Vercel 把 api/ 目录编译成 Serverless Functions，
+ * 但本地 vite dev 只托管静态文件 —— 直接访问 /api/login 会 404，
+ * 表现为「账号密码都对，登录却总是失败」。
+ *
+ * 这里用 Vite 的 ssrLoadModule 动态加载 API 模块，模拟 Vercel 的
+ * (req, res) 调用约定，让本地开发也能真实走一遍鉴权。
+ */
+function pkmApiDev(): Plugin {
+  return {
+    name: 'pkm-api-dev',
+    configureServer(server) {
+      // API 需要服务端密钥（REDIS_URL / PKM_SECRET），Vite 不会自动注入
+      loadServerEnv(server.config.root)
+
+      server.middlewares.use('/api', async (req, res, next) => {
+        // 交给上面的 /api/save、/api/sync 先处理
+        if (req.url?.startsWith('/save') || req.url?.startsWith('/sync')) return next()
+
+        const url = new URL(req.url ?? '/', 'http://localhost')
+        // /api/login → api/login.ts
+        const name = url.pathname.replace(/^\//, '').replace(/\/$/, '')
+        if (!name || !/^[a-zA-Z0-9_-]+$/.test(name)) return next()
+
+        let body: unknown = undefined
+        if (req.method === 'POST' || req.method === 'PATCH') {
+          const chunks: Buffer[] = []
+          for await (const c of req) chunks.push(c as Buffer)
+          const raw = Buffer.concat(chunks).toString('utf8')
+          try {
+            body = raw ? JSON.parse(raw) : undefined
+          } catch {
+            body = undefined
+          }
+        }
+
+        // 模拟 Vercel 的 req / res
+        const vReq: any = {
+          method: req.method,
+          headers: req.headers,
+          query: Object.fromEntries(url.searchParams),
+          body,
+        }
+        const vRes: any = {
+          statusCode: 200,
+          _headers: {} as Record<string, string>,
+          status(code: number) {
+            this.statusCode = code
+            return this
+          },
+          json(data: unknown) {
+            res.writeHead(this.statusCode, {
+              ...this._headers,
+              'Content-Type': 'application/json; charset=utf-8',
+            })
+            res.end(JSON.stringify(data))
+            return this
+          },
+          writeHead(code: number, headers: Record<string, string>) {
+            this.statusCode = code
+            Object.assign(this._headers, headers)
+            return this
+          },
+          end(data?: string) {
+            res.writeHead(this.statusCode, this._headers)
+            res.end(data ?? '')
+            return this
+          },
+        }
+
+        try {
+          const mod = await server.ssrLoadModule(`/api/${name}.ts`)
+          await mod.default(vReq, vRes)
+        } catch (err) {
+          console.error(`[api-dev] /${name} 出错:`, err)
+          if (!res.headersSent) {
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
+            res.end(JSON.stringify({ error: '本地 API 执行失败，请查看终端日志' }))
+          }
+        }
+      })
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
-  plugins: [vue(), pkmSaveApi(), pkmSyncApi()],
+  plugins: [vue(), pkmSaveApi(), pkmSyncApi(), pkmApiDev()],
   /*
    * Electron 打包后页面以 file:// 协议加载，
    * 必须用相对路径 base，否则 /assets/xxx.js 会被解析成磁盘根目录。
