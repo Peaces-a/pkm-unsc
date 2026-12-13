@@ -22,6 +22,17 @@
       <span>重置会议</span>
     </button>
 
+    <!--
+      更新提示：只在客户端出现，且不打断操作。
+      一行低调的文字 + 一个「查看」，点开才弹详情。
+      网页版刷新即最新，不显示这条（useUpdateStore.check 里已跳过）。
+    -->
+    <button v-if="update.visible" class="update-tip" type="button" @click="showUpdateDialog">
+      <Icon name="refresh" :size="12" class="update-icon" />
+      <span class="update-text">有新版本 {{ update.info?.version }}</span>
+      <span class="update-link">查看</span>
+    </button>
+
     <!-- 账号：管理员可见「账号管理」，所有人可见当前账号与退出 -->
     <div v-if="auth.authed" class="account-block">
       <div class="account-row">
@@ -49,12 +60,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, h, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useDialog, useMessage } from 'naive-ui'
 import Icon from '@/components/Icon.vue'
 import { markJustReset } from '@/core/mode'
 import { RouterLink } from 'vue-router'
 import { useAuthStore } from '@/stores/useAuthStore'
+import { useUpdateStore } from '@/stores/useUpdateStore'
 import { SAVE_NOTICE_EVERY, useConferenceStore } from '@/stores/useConferenceStore'
 import { useSyncStore } from '@/stores/useSyncStore'
 
@@ -62,6 +74,39 @@ const conference = useConferenceStore()
 const message = useMessage()
 const dialog = useDialog()
 const auth = useAuthStore()
+const update = useUpdateStore()
+
+/**
+ * 更新详情弹窗。
+ *
+ * 不自动弹、不打断会议：用户点了侧栏那行「有新版本」才出现。
+ * 主操作用「复制下载链接」而不是直接打开浏览器 ——
+ * 会场电脑常常默认浏览器没登录/没网盘，先复制再由用户决定在哪下载更稳。
+ */
+function showUpdateDialog(): void {
+  const info = update.info
+  if (!info) return
+
+  const notes = (info.notes ?? []).map((n) => `· ${n}`).join(String.fromCharCode(10))
+  dialog.info({
+    title: `发现新版本 ${info.version}`,
+    content: () =>
+      h('div', { style: 'line-height:1.75;font-size:13px' }, [
+        h('p', { style: 'margin:0 0 12px;color:#6c6862' }, `当前版本 ${update.current || '—'}`),
+        notes ? h('p', { style: 'margin:0 0 14px;white-space:pre-line' }, notes) : null,
+        h('p', { style: 'margin:0;color:#6c6862' }, '复制链接后用浏览器打开下载安装包。'),
+      ]),
+    positiveText: '复制下载链接',
+    negativeText: '稍后提醒',
+    onPositiveClick: async () => {
+      const url = await update.copyLink()
+      message.success(`已复制：${url}`)
+      // 不给「稍后提醒」留后遗症：复制过就当已知晓
+      update.dismiss()
+    },
+    onNegativeClick: () => update.dismiss(),
+  })
+}
 
 
 /** 退出登录：清凭证后回登录页 */
@@ -113,6 +158,8 @@ let timer: ReturnType<typeof setInterval> | null = null
 
 onMounted(() => {
   timer = setInterval(() => (now.value = Date.now()), 30000)
+  // 静默检查更新：失败无副作用，不阻塞界面
+  void update.check()
 })
 onUnmounted(() => {
   if (timer) clearInterval(timer)
@@ -347,6 +394,49 @@ function onFile(e: Event): void {
 }
 .reset-btn:active {
   translate: 0 1px;
+}
+
+/* ---------- 更新提示（低调一行，不打断会议） ---------- */
+.update-tip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  margin-top: 10px;
+  padding: 0 8px;
+  font-family: inherit;
+  font-size: 11.5px;
+  color: rgba(201, 164, 105, 0.9);
+  background: rgba(201, 164, 105, 0.08);
+  border: 1px solid rgba(201, 164, 105, 0.22);
+  border-radius: var(--radius-control, 6px);
+  cursor: pointer;
+  transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+.update-tip:hover {
+  color: #e8d5b0;
+  background: rgba(201, 164, 105, 0.14);
+  border-color: rgba(201, 164, 105, 0.38);
+}
+.update-icon {
+  flex: 0 0 auto;
+  opacity: 0.85;
+}
+.update-text {
+  flex: 1 1 auto;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.update-link {
+  flex: 0 0 auto;
+  font-size: 11px;
+  opacity: 0.7;
+}
+.update-tip:hover .update-link {
+  opacity: 1;
 }
 
 /* ---------- 账号区（侧栏底部） ---------- */

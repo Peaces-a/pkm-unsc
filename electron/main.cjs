@@ -181,6 +181,17 @@ ipcMain.handle('auth:logout', async () => {
   return { ok: true }
 })
 
+/** 当前客户端版本 */
+ipcMain.handle('app-version', () => app.getVersion())
+
+/** 用系统浏览器打开外链（仅允许 http/https） */
+ipcMain.handle('open-external', async (_e, url) => {
+  const u = String(url || '')
+  if (!/^https?:\/\//i.test(u)) return { ok: false }
+  await shell.openExternal(u)
+  return { ok: true }
+})
+
 /**
  * 打开站内路由窗口（浏览器 window.open 的替代）。
  *

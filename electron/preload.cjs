@@ -23,4 +23,8 @@ contextBridge.exposeInMainWorld('pkm', {
    * 所以站内开窗统一走这个桥，由主进程创建原生窗口。
    */
   openWindow: (hash) => ipcRenderer.invoke('open-window', hash),
+  /** 当前客户端版本（读 package.json 的 version） */
+  appVersion: () => ipcRenderer.invoke('app-version'),
+  /** 用系统浏览器打开外链（下载页） */
+  openExternal: (url) => ipcRenderer.invoke('open-external', url),
 })

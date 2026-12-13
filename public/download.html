@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PKMUN · 下载</title>
+    <style>
+      :root {
+        --ink: #16191d;
+        --muted: #6c6862;
+        --hairline: rgba(22, 25, 29, 0.1);
+        --brass: #8a6a34;
+        --paper: #f4f5f6;
+        --card: #ffffff;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        padding: 48px 24px 64px;
+        font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+        color: var(--ink);
+        background: var(--paper);
+        -webkit-font-smoothing: antialiased;
+      }
+      .wrap { max-width: 620px; margin: 0 auto; }
+
+      .brand {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        margin-bottom: 32px;
+      }
+      .brand-mark {
+        font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif;
+        font-size: 21px;
+        font-weight: 500;
+        letter-spacing: 0.16em;
+      }
+      .brand-sub { font-size: 12px; color: var(--muted); letter-spacing: 0.06em; }
+
+      h1 {
+        margin: 0 0 8px;
+        font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif;
+        font-size: 26px;
+        font-weight: 500;
+        letter-spacing: 0.04em;
+      }
+      .meta {
+        margin: 0 0 28px;
+        font-size: 12.5px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .meta b { color: var(--ink); font-weight: 500; }
+
+      .card {
+        padding: 24px;
+        margin-bottom: 12px;
+        background: var(--card);
+        border: 1px solid var(--hairline);
+        border-radius: 10px;
+      }
+      .card-title {
+        margin: 0 0 14px;
+        padding-bottom: 12px;
+        font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif;
+        font-size: 15px;
+        font-weight: 500;
+        border-bottom: 1px solid var(--hairline);
+      }
+
+      ul { margin: 0; padding-left: 18px; }
+      li {
+        margin: 0 0 7px;
+        font-size: 13.5px;
+        line-height: 1.7;
+        color: #3a3d42;
+      }
+      li:last-child { margin-bottom: 0; }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 44px;
+        padding: 0 28px;
+        font-family: inherit;
+        font-size: 14px;
+        font-weight: 500;
+        letter-spacing: 0.06em;
+        color: #fff;
+        background: var(--brass);
+        border: none;
+        border-radius: 8px;
+        text-decoration: none;
+        cursor: pointer;
+        transition: background-color 150ms ease;
+      }
+      .btn:hover { background: #75592a; }
+      .btn:active { transform: translateY(1px); }
+
+      .note {
+        margin: 14px 0 0;
+        font-size: 12.5px;
+        line-height: 1.75;
+        color: var(--muted);
+      }
+      .note code {
+        padding: 1px 5px;
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 12px;
+        color: var(--ink);
+        background: rgba(22, 25, 29, 0.06);
+        border-radius: 3px;
+      }
+
+      .foot {
+        margin-top: 36px;
+        padding-top: 16px;
+        font-size: 11.5px;
+        line-height: 1.8;
+        color: #9b978f;
+        border-top: 1px solid var(--hairline);
+      }
+      .check { margin-top: 10px; font-size: 12.5px; color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="brand">
+        <span class="brand-mark">PKMUN</span>
+        <span class="brand-sub">通用会议主持系统</span>
+      </div>
+
+      <h1>下载</h1>
+      <p class="meta">
+        最新版本 <b id="ver">—</b>
+        <span id="date"></span>
+      </p>
+
+      <div class="card">
+        <h2 class="card-title">更新内容</h2>
+        <ul id="notes"><li>加载中…</li></ul>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">Windows 客户端</h2>
+        <a class="btn" id="dl" href="#" download>下载安装包</a>
+        <p class="note">
+          下载后双击安装即可。安装前请先关闭正在运行的 PKMUN。
+        </p>
+        <p class="note" id="size"></p>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">网页版</h2>
+        <p class="note" style="margin-top: 0">
+          网页版无需下载，直接访问
+          <a href="/" style="color: var(--brass)">peace8.dpdns.org</a>
+          ，刷新页面即为最新版本。
+        </p>
+      </div>
+
+      <p class="foot">
+        安装包未做代码签名，Windows 可能提示「未知发布者」，选择「更多信息 → 仍要运行」即可。
+      </p>
+      <p class="check" id="check"></p>
+    </div>
+
+    <script>
+      /* 读 version.json 渲染版本信息；失败时保持静态文案 */
+      fetch('/version.json', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((v) => {
+          if (!v) return
+          document.getElementById('ver').textContent = v.version
+          document.getElementById('date').textContent = v.date ? '· ' + v.date : ''
+
+          const ul = document.getElementById('notes')
+          ul.innerHTML = ''
+          for (const n of v.notes || []) {
+            const li = document.createElement('li')
+            li.textContent = n
+            ul.appendChild(li)
+          }
+
+          /* 安装包地址：与 exe 同名的构建产物，放在站点根目录 */
+          const exe = '/PKMUN-Setup-' + v.version + '.exe'
+          const a = document.getElementById('dl')
+          a.href = exe
+          a.textContent = '下载 PKMUN-Setup-' + v.version + '.exe'
+
+          /* 探测文件是否存在与大小，给用户一个心理预期 */
+          fetch(exe, { method: 'HEAD' })
+            .then((r) => {
+              const len = r.headers.get('content-length')
+              if (r.ok && len) {
+                document.getElementById('size').textContent =
+                  '文件大小 ' + (Number(len) / 1024 / 1024).toFixed(0) + ' MB'
+              } else if (!r.ok) {
+                document.getElementById('size').textContent =
+                  '安装包暂未上传，请联系管理员'
+              }
+            })
+            .catch(() => {})
+        })
+        .catch(() => {})
+    </script>
+  </body>
+</html>
