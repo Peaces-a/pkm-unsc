@@ -1,0 +1,1548 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * MUN 主持系统 —— 设计令牌
+ * 世界：会议桌、铜质铭牌、议事录的纸。中性色偏冷石墨，强调色取少量黄铜。
+ */
+:root {
+  /* 石墨中性阶（背景 → 表面 → 悬浮） */
+  --surface-deep: #0e1013;
+  --surface-page: #f4f5f6;
+  --surface-card: #ffffff;
+  --surface-raised: #eaedef;
+  --surface-sunken: #f0f2f4;
+
+  /* 墨色文字三级 */
+  --text-primary: #16191d;
+  --text-secondary: #535a63;
+  --text-muted: #7b838c;
+
+  /* 深色面板文字 */
+  --text-inverse: #e9edf1;
+  --text-inverse-muted: #97a0aa;
+
+  /* 黄铜强调：只用于主操作、选中态与一个关键数字 */
+  --brass: #8a6a34;
+  --brass-strong: #75592a;
+  --brass-wash: rgba(138, 106, 52, 0.1);
+
+  /* 语义色（压进调色板） */
+  --ok: #2f7d55;
+  --ok-wash: rgba(47, 125, 85, 0.1);
+  --warn: #9a6b25;
+  --warn-wash: rgba(154, 107, 37, 0.12);
+  --bad: #9d3b3b;
+  --bad-wash: rgba(157, 59, 59, 0.1);
+
+  --hairline: rgba(22, 25, 29, 0.09);
+  --hairline-strong: rgba(22, 25, 29, 0.16);
+
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-panel: 16px;
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: 'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  background: var(--surface-page);
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 中文标题：宋体一脉，只用于大字号，不用于标签与按钮 */
+.display {
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', Georgia, serif;
+  letter-spacing: 0;
+}
+
+@layer components {
+  /* ---------- 页面骨架 ---------- */
+  .page-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 20px;
+  }
+  .page-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 24px;
+    font-weight: 500;
+    line-height: 1.25;
+    color: var(--text-primary);
+  }
+  .page-note {
+    margin-top: 6px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--text-secondary);
+    max-width: 62ch;
+  }
+
+  /* ---------- 席位序号刻线：本系统的签名细节 ---------- */
+  .seat-rule {
+    display: inline-flex;
+    align-items: baseline;
+    justify-content: center;
+    min-width: 26px;
+    padding-right: 10px;
+    border-right: 1px solid var(--hairline-strong);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .seat-rule--on-dark {
+    border-color: rgba(233, 237, 241, 0.22);
+    color: var(--text-inverse-muted);
+  }
+
+  /* ---------- 面板 ---------- */
+  .panel {
+    background: var(--surface-card);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-card);
+    padding: 20px;
+  }
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .panel-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+
+  /* ---------- 表单 ---------- */
+  .field-label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--text-muted);
+  }
+  .field,
+  .pkm-input,
+  .pkm-select,
+  .pkm-textarea {
+    width: 100%;
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 1.5;
+    padding: 8px 12px;
+    color: var(--text-primary);
+    background: var(--surface-card);
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-control);
+    outline: none;
+    transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
+  }
+  .field::placeholder,
+  .pkm-input::placeholder {
+    color: #a3aab2;
+  }
+  .field:hover,
+  .pkm-input:hover,
+  .pkm-select:hover,
+  .pkm-textarea:hover {
+    border-color: rgba(22, 25, 29, 0.26);
+  }
+  .field:focus,
+  .pkm-input:focus,
+  .pkm-select:focus,
+  .pkm-textarea:focus {
+    border-color: var(--brass);
+    box-shadow: 0 0 0 3px var(--brass-wash);
+  }
+  .pkm-textarea {
+    resize: vertical;
+    line-height: 1.65;
+  }
+
+  /* ---------- 按钮 ---------- */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 14px;
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--text-primary);
+    background: var(--surface-card);
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-control);
+    cursor: pointer;
+    transition: background-color 140ms var(--ease), border-color 140ms var(--ease),
+      color 140ms var(--ease), transform 90ms var(--ease);
+  }
+  .btn:hover {
+    background: var(--surface-sunken);
+    border-color: rgba(22, 25, 29, 0.24);
+  }
+  .btn:active {
+    transform: scale(0.98);
+  }
+  .btn:focus-visible {
+    outline: 2px solid var(--brass);
+    outline-offset: 2px;
+  }
+  .btn:disabled {
+    color: #a3aab2;
+    background: var(--surface-sunken);
+    border-color: var(--hairline);
+    cursor: not-allowed;
+  }
+  .btn-primary {
+    color: #fff;
+    background: var(--brass);
+    border-color: var(--brass);
+  }
+  .btn-primary:hover {
+    background: var(--brass-strong);
+    border-color: var(--brass-strong);
+  }
+  .btn-quiet {
+    color: var(--text-secondary);
+    background: transparent;
+    border-color: transparent;
+  }
+  .btn-quiet:hover {
+    color: var(--text-primary);
+    background: var(--surface-raised);
+    border-color: transparent;
+  }
+  .btn-sm {
+    height: 28px;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+
+  /* 兼容旧类名（页面内部仍在用的少量按钮） */
+  .pkm-btn {
+    @apply btn;
+  }
+  .pkm-btn-sm {
+    @apply btn-sm;
+  }
+  .pkm-btn-primary {
+    @apply btn-primary;
+  }
+  .pkm-btn-danger {
+    color: var(--bad);
+    border-color: rgba(157, 59, 59, 0.32);
+    background: var(--surface-card);
+  }
+  .pkm-btn-danger:hover {
+    color: #fff;
+    background: var(--bad);
+    border-color: var(--bad);
+  }
+
+  /* ---------- 统计数字 ---------- */
+  .stat-label {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--text-muted);
+  }
+  .stat-value {
+    font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif;
+    font-size: 26px;
+    font-weight: 500;
+    line-height: 1.1;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ---------- 徽标：安静的文本块，不做发光药丸 ---------- */
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 7px;
+    font-size: 11.5px;
+    font-weight: 400;
+    color: var(--text-secondary);
+    background: var(--surface-sunken);
+    border: 1px solid var(--hairline);
+    border-radius: 4px;
+  }
+  .tag-ok {
+    color: var(--ok);
+    background: var(--ok-wash);
+    border-color: rgba(47, 125, 85, 0.22);
+  }
+  .tag-warn {
+    color: var(--warn);
+    background: var(--warn-wash);
+    border-color: rgba(154, 107, 37, 0.24);
+  }
+  .tag-bad {
+    color: var(--bad);
+    background: var(--bad-wash);
+    border-color: rgba(157, 59, 59, 0.22);
+  }
+  .tag-brass {
+    color: var(--brass-strong);
+    background: var(--brass-wash);
+    border-color: rgba(138, 106, 52, 0.26);
+  }
+}
+
+/* 滚动条 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: #ccd1d6;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 8px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #b2b9c0;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* ==========================================================================
+ * 兼容层：旧页面里仍在使用的类名，统一映射到新视觉语言（不改变功能）
+ * ========================================================================== */
+@layer components {
+  .pkm-page-title {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif;
+    font-size: 24px;
+    font-weight: 500;
+    line-height: 1.25;
+    color: var(--text-primary);
+  }
+  .pkm-page-title::before {
+    content: '';
+    width: 2px;
+    height: 20px;
+    border-radius: 1px;
+    background: var(--brass);
+  }
+  .pkm-page-desc {
+    margin: 8px 0 18px;
+    font-size: 13px;
+    line-height: 1.65;
+    color: var(--text-secondary);
+    max-width: 66ch;
+  }
+
+  .pkm-card {
+    background: var(--surface-card);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-card);
+    padding: 20px;
+    margin-bottom: 12px;
+  }
+
+  .pkm-card-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text-secondary);
+  }
+  .pkm-card-title::before {
+    content: '';
+    width: 2px;
+    height: 12px;
+    border-radius: 1px;
+    background: var(--brass);
+  }
+
+  .pkm-label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 12px;
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text-muted);
+  }
+
+  .pkm-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 0;
+    background: none;
+    border: none;
+    border-radius: 0;
+  }
+
+  .pkm-stat-label {
+    font-size: 12px;
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text-muted);
+  }
+
+  .pkm-stat-value {
+    font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif;
+    font-size: 26px;
+    font-weight: 500;
+    line-height: 1.1;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 通知条：细边框 + 语义色，不带 emoji、不带填充渐变 */
+  .notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 14px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--text-secondary);
+    background: var(--surface-card);
+    border: 1px solid var(--hairline);
+    border-left: 2px solid var(--brass);
+    border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  }
+  .notice-warn {
+    border-left-color: var(--warn);
+    background: var(--warn-wash);
+    color: #6d4c1c;
+  }
+  .notice-ok {
+    border-left-color: var(--ok);
+    background: var(--ok-wash);
+    color: #235c3f;
+  }
+
+  /* 分段控件（全部出席 / 全部缺席 之类的批量操作） */
+  .seg {
+    display: inline-flex;
+    padding: 2px;
+    gap: 2px;
+    background: var(--surface-sunken);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-control);
+  }
+  .seg-btn {
+    height: 26px;
+    padding: 0 10px;
+    font-family: inherit;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background-color 140ms var(--ease), color 140ms var(--ease);
+  }
+  .seg-btn:hover {
+    color: var(--text-primary);
+  }
+  .seg-btn.on {
+    color: var(--text-primary);
+    background: var(--surface-card);
+    box-shadow: 0 1px 2px rgba(22, 25, 29, 0.06);
+  }
+
+  /* 统计条：一条细线分栏，不用一格格描边卡片 */
+  .stat-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0;
+    padding: 16px 0;
+    border-top: 1px solid var(--hairline);
+    border-bottom: 1px solid var(--hairline);
+  }
+  .stat-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 96px;
+    padding: 0 20px;
+    border-left: 1px solid var(--hairline);
+  }
+  .stat-cell:first-child {
+    padding-left: 0;
+    border-left: none;
+  }
+  .stat-cell-num {
+    font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif;
+    font-size: 24px;
+    font-weight: 500;
+    line-height: 1.15;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+  }
+  .stat-cell-num.muted {
+    color: var(--text-muted);
+  }
+  .stat-cell-num.ok {
+    color: var(--ok);
+  }
+  .stat-cell-num.bad {
+    color: var(--bad);
+  }
+}
+
+
+/* ==========================================================================
+ * 主屏（投影）令牌：深色投影环境，石墨底 + 黄铜强调，字号按 1080p 校定
+ * ========================================================================== */
+:root {
+  --stage-deep: #101216;
+  --stage-panel: rgba(233, 237, 241, 0.035);
+  --stage-panel-strong: rgba(233, 237, 241, 0.06);
+  --stage-line: rgba(233, 237, 241, 0.1);
+  --stage-line-strong: rgba(233, 237, 241, 0.18);
+  --stage-text: #eef1f4;
+  --stage-text-2: #a8b0b9;
+  --stage-text-3: #78828c;
+  --stage-brass: #c9a469;
+  --stage-brass-dim: rgba(201, 164, 105, 0.16);
+  --stage-ok: #5cbb87;
+  --stage-bad: #d9696b;
+  --stage-warn: #d2a45c;
+}
+
+@layer components {
+  /* 主屏面板：一层极淡的表面 + 一条细线，不做阴影与发光 */
+  .stage-panel {
+    background: var(--stage-panel);
+    border: 1px solid var(--stage-line);
+    border-radius: 12px;
+  }
+  /* 段落标题：小字、常规字重、正常字距 */
+  .stage-label {
+    font-size: 12.5px;
+    font-weight: 400;
+    color: var(--stage-text-3);
+  }
+  /* 主屏大数字：衬线 + tabular */
+  .stage-figure {
+    font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif;
+    font-weight: 500;
+    line-height: 1;
+    color: var(--stage-text);
+    font-variant-numeric: tabular-nums;
+  }
+  /* 席位/表决状态文字 */
+  .stage-tag {
+    display: inline-flex;
+    align-items: center;
+    height: 21px;
+    padding: 0 8px;
+    font-size: 12px;
+    border-radius: 4px;
+    border: 1px solid var(--stage-line);
+    color: var(--stage-text-2);
+  }
+  .stage-tag-brass {
+    color: var(--stage-brass);
+    background: var(--stage-brass-dim);
+    border-color: rgba(201, 164, 105, 0.3);
+  }
+  .stage-tag-ok {
+    color: var(--stage-ok);
+    background: rgba(92, 187, 135, 0.12);
+    border-color: rgba(92, 187, 135, 0.3);
+  }
+  .stage-tag-bad {
+    color: var(--stage-bad);
+    background: rgba(217, 105, 107, 0.12);
+    border-color: rgba(217, 105, 107, 0.3);
+  }
+}
+
+/* 等待推进的高亮态：黄铜描边 + 缓慢呼吸，提示主席该点它了 */
+.btn-await {
+  position: relative;
+  color: var(--brass-strong) !important;
+  border-color: var(--brass) !important;
+  background: var(--brass-wash) !important;
+  box-shadow: 0 0 0 0 rgba(138, 106, 52, 0.32);
+  animation: awaitPulse 1.8s ease-in-out infinite;
+}
+/* 「下一个」始终预留圆点位，高亮前后宽度一致 */
+.btn-next {
+  padding-left: 26px !important;
+}
+/* 圆点不再占布局位置：绝对定位在左侧内边距里，按钮宽度完全不变 */
+.btn-await::before {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: var(--brass);
+}
+.btn-await:hover {
+  background: rgba(138, 106, 52, 0.18) !important;
+}
+
+@keyframes awaitPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(138, 106, 52, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(138, 106, 52, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn-await {
+    animation: none;
+    box-shadow: 0 0 0 2px rgba(138, 106, 52, 0.28);
+  }
+}
+
+
+/* ---------- 文件表决 · 常任理事国点名 ---------- */
+.p5-panel {
+  margin-bottom: 12px;
+}
+.p5-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 6px;
+}
+.p5-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease);
+}
+.p5-item:hover {
+  background: var(--surface-sunken);
+}
+.p5-item.on {
+  background: var(--brass-wash);
+  border-color: rgba(138, 106, 52, 0.35);
+}
+.p5-item input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--brass);
+  cursor: pointer;
+}
+.p5-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+.p5-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--hairline);
+}
+
+
+/* ---------- 文件表决 · 点名门槛 ---------- */
+.gate {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  border-left: 3px solid var(--warn);
+  background: var(--warn-wash);
+}
+.gate-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: #6d4c1c;
+}
+.gate-note {
+  margin: 0;
+  max-width: 68ch;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+
+/* ---------- 主屏 · 常任理事国点名看板 ---------- */
+.p5-body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 内容高于容器时改为顶部对齐，否则居中会让上下两端都被裁掉 */
+  align-items: safe center;
+  justify-content: safe center;
+}
+.p5-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  width: 100%;
+  max-width: 1080px;
+}
+.p5-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 28px 16px;
+  border: 1px solid var(--stage-line);
+  border-radius: 12px;
+  background: var(--stage-panel);
+  opacity: 0.42;
+  transition: opacity 220ms var(--ease), border-color 220ms var(--ease),
+    background-color 220ms var(--ease);
+}
+.p5-card.on {
+  opacity: 1;
+  border-color: rgba(92, 187, 135, 0.4);
+  background: rgba(92, 187, 135, 0.1);
+}
+.p5-flag {
+  width: 96px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 4px;
+  filter: grayscale(0.6);
+  transition: filter 220ms var(--ease);
+}
+.p5-card.on .p5-flag {
+  filter: none;
+}
+.p5-card-name {
+  font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif;
+  font-size: 26px;
+  font-weight: 500;
+  color: var(--stage-text);
+}
+.p5-state {
+  font-size: 13px;
+  color: var(--stage-text-3);
+}
+.p5-card.on .p5-state {
+  color: var(--stage-ok);
+}
+
+
+/* ---------- 文件表决 · 表决方式选择 ---------- */
+.mode-picker { border-left: 3px solid var(--brass); }
+.mode-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+.mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 20px;
+  text-align: left;
+  font-family: inherit;
+  background: var(--surface-card);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-card);
+  cursor: pointer;
+  transition: border-color 140ms var(--ease), background-color 140ms var(--ease);
+}
+.mode-card:hover {
+  border-color: var(--brass);
+  background: var(--brass-wash);
+}
+.mode-title {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.mode-note {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+/* ---------- 文件表决 · 逐条表决 ---------- */
+.clause-wrap { display: flex; flex-direction: column; gap: 12px; }
+
+/* 条款进度：一排小圆点，已完成的按结果着色 */
+.clause-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+}
+.clause-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  background: var(--surface-card);
+  border: 1px solid var(--hairline);
+  border-radius: 5px;
+}
+.clause-dot.now {
+  color: var(--text-primary);
+  border-color: var(--brass);
+  background: var(--brass-wash);
+  font-weight: 500;
+}
+.clause-dot.done.pass { color: var(--ok); border-color: rgba(47,125,85,.4); background: var(--ok-wash); }
+.clause-dot.done.fail { color: var(--bad); border-color: rgba(157,59,59,.4); background: var(--bad-wash); }
+.clause-dot.done.veto { color: var(--warn); border-color: rgba(154,107,37,.4); background: var(--warn-wash); }
+
+.clause-of {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+/* 点名面板分组标签 */
+.p5-group-label {
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.p5-group-label.spaced { margin-top: 16px; }
+
+.verdict-summary .verdict-status { font-size: 34px; }
+
+.mb-3 { margin-bottom: 12px; }
+
+
+/* ---------- 主屏 · 逐条表决 ---------- */
+.board-clause-of {
+  font-weight: 400;
+  color: var(--stage-text-3);
+}
+.board-clause-text {
+  margin: 8px 0 0;
+  max-width: 60ch;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--stage-text-2);
+}
+/* 主屏上的条款进度：与副屏同款方块，尺寸放大便于远看 */
+.board-clause-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 0 2px;
+  /* 兜底：条款很多时进度条会换行占高，限制最大高度并允许内部滚动 */
+  max-height: 96px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.board-clause-progress .clause-dot {
+  min-width: 34px;
+  height: 34px;
+  font-size: 15px;
+  color: var(--stage-text-3);
+  background: var(--stage-panel);
+  border-color: var(--stage-line);
+  border-radius: 6px;
+}
+.board-clause-progress .clause-dot.now {
+  color: var(--stage-text);
+  font-weight: 500;
+  border-color: var(--brass);
+  background: var(--stage-brass-dim);
+}
+.board-clause-progress .clause-dot.done.pass {
+  color: var(--stage-ok);
+  border-color: rgba(92, 187, 135, 0.45);
+  background: rgba(92, 187, 135, 0.12);
+}
+.board-clause-progress .clause-dot.done.fail {
+  color: var(--stage-bad);
+  border-color: rgba(217, 105, 107, 0.45);
+  background: rgba(217, 105, 107, 0.12);
+}
+.board-clause-progress .clause-dot.done.veto {
+  color: var(--stage-warn);
+  border-color: rgba(210, 164, 92, 0.45);
+  background: rgba(210, 164, 92, 0.12);
+}
+
+
+/* ---------- 主屏 · 点名看板分组 ---------- */
+.p5-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  /* 兜底：席位多 + 高缩放时允许内部滚动，避免卡片被裁 */
+  min-height: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.p5-section { display: flex; flex-direction: column; gap: 10px; }
+.p5-section-label {
+  font-size: 12.5px;
+  color: var(--stage-text-3);
+}
+.p5-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+/* 非常任 10 席：卡片更紧凑，一行 5 张 */
+.p5-grid-member {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.p5-card-sm {
+  padding: 16px 10px;
+  gap: 8px;
+}
+.p5-card-sm .p5-flag {
+  width: 64px;
+  height: 43px;
+}
+.p5-card-sm .p5-card-name {
+  font-size: 18px;
+}
+.p5-card-sm .p5-state {
+  font-size: 12px;
+}
+
+
+/* ---------- 主屏 · 正在选取表决方式 ---------- */
+.await-mode-stage {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  flex: 1;
+  min-height: 0;
+  padding: 8px 4px 0;
+}
+.await-mode-title {
+  margin: 0;
+  font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif;
+  font-size: clamp(30px, 3.6vw, 52px);
+  font-weight: 500;
+  line-height: 1.15;
+  color: var(--stage-text);
+}
+.await-mode-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  border-top: 1px solid var(--stage-line);
+  border-bottom: 1px solid var(--stage-line);
+}
+/* 三个点依次呼吸：一眼看出"正在等待" */
+.await-mode-dots {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.await-mode-dots span {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--stage-brass);
+  animation: awaitDot 1.6s ease-in-out infinite;
+}
+.await-mode-dots span:nth-child(2) { animation-delay: 0.2s; }
+.await-mode-dots span:nth-child(3) { animation-delay: 0.4s; }
+@keyframes awaitDot {
+  0%, 100% { opacity: 0.25; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1); }
+}
+.await-mode-text {
+  margin: 0;
+  font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif;
+  font-size: clamp(28px, 3.2vw, 44px);
+  font-weight: 500;
+  color: var(--stage-text);
+  letter-spacing: 0.04em;
+}
+.await-mode-sub {
+  margin: 0;
+  font-size: 14px;
+  color: var(--stage-text-3);
+}
+.await-mode-foot {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ---------- 副屏 · 正在选取表决方式 ---------- */
+.await-mode {
+  border-left: 3px solid var(--brass);
+  background: var(--brass-wash);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .await-mode-dots span { animation: none; opacity: 1; }
+}
+
+
+/* ---------- 逐条表决 · 汇总明细 ---------- */
+.clause-result-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 18px 0 0;
+  border-top: 1px solid var(--hairline);
+}
+.clause-result-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 13.5px;
+}
+.clause-result-index {
+  flex-shrink: 0;
+  min-width: 62px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.clause-result-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+.clause-result-tag {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  font-size: 12px;
+  border-radius: 4px;
+  border: 1px solid var(--hairline);
+  color: var(--text-secondary);
+}
+.clause-result-row.is-pass .clause-result-tag {
+  color: var(--ok);
+  background: var(--ok-wash);
+  border-color: rgba(47, 125, 85, 0.3);
+}
+.clause-result-row.is-fail .clause-result-tag {
+  color: var(--bad);
+  background: var(--bad-wash);
+  border-color: rgba(157, 59, 59, 0.3);
+}
+.clause-result-row.is-veto .clause-result-tag {
+  color: var(--warn);
+  background: var(--warn-wash);
+  border-color: rgba(154, 107, 37, 0.32);
+}
+
+
+/* ---------- 主屏 · 逐条表决汇总 ---------- */
+.main-clause-summary {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  /* 兜底：条款很多时（如 15 条）在 200% 缩放下可能超出，允许容器内部滚动 */
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.main-summary-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 16px 6px;
+  border-bottom: 1px solid var(--stage-line);
+}
+.main-summary-row:last-child { border-bottom: none; }
+.main-summary-index {
+  flex-shrink: 0;
+  min-width: 90px;
+  font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif;
+  font-size: 22px;
+  color: var(--stage-text);
+  font-variant-numeric: tabular-nums;
+}
+.main-summary-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 17px;
+  color: var(--stage-text-2);
+}
+.main-summary-votes {
+  flex-shrink: 0;
+  font-size: 15px;
+  color: var(--stage-text-3);
+  font-variant-numeric: tabular-nums;
+}
+.main-summary-tag {
+  flex-shrink: 0;
+  min-width: 88px;
+  text-align: center;
+  padding: 5px 12px;
+  font-size: 15px;
+  border-radius: 5px;
+  border: 1px solid var(--stage-line);
+  color: var(--stage-text-2);
+}
+.main-summary-row.is-pass .main-summary-tag {
+  color: var(--stage-ok);
+  background: rgba(92, 187, 135, 0.12);
+  border-color: rgba(92, 187, 135, 0.4);
+}
+.main-summary-row.is-fail .main-summary-tag {
+  color: var(--stage-bad);
+  background: rgba(217, 105, 107, 0.12);
+  border-color: rgba(217, 105, 107, 0.4);
+}
+.main-summary-row.is-veto .main-summary-tag {
+  color: var(--stage-warn);
+  background: rgba(210, 164, 92, 0.12);
+  border-color: rgba(210, 164, 92, 0.4);
+}
+
+/* ---------- 副屏 · 已完条款可点击回看 ---------- */
+.clause-dot {
+  cursor: default;
+}
+.clause-dot.done {
+  cursor: pointer;
+}
+.clause-dot.done:hover {
+  filter: brightness(1.15);
+}
+.clause-dot.viewing {
+  outline: 2px solid var(--brass);
+  outline-offset: 1px;
+}
+
+/* 回看某条历史投票 */
+.clause-review {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.clause-review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.clause-review-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.clause-review-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+
+/* ---------- 席位设置 · 「其他」类别自选国旗 ---------- */
+.flag-picker {
+  align-items: center;
+  margin-top: 8px;
+}
+.flag-picker .code-input {
+  flex: 0 0 88px;
+  text-transform: lowercase;
+}
+/* 席位行内的国旗选择器 */
+
+
+/* ---------- 席位设置 · 本地国旗图片 ---------- */
+.flag-picker-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+/* 隐藏原生 file input，用 label 当按钮 */
+.flag-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.flag-file-btn {
+  position: relative;
+  cursor: pointer;
+}
+.flag-file-row {
+  align-items: center;
+}
+.flag-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+/* 席位行内的本地选图按钮 */
+
+/* ---------- 席位设置 · 更换国旗弹窗 ---------- */
+/* 行内国旗按钮：外观与普通图标一致，只是可点 */
+.row-flag-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  border-radius: 3px;
+}
+.row-flag-btn:hover {
+  outline: 1px solid var(--hairline-strong);
+  outline-offset: 1px;
+}
+
+.flag-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(20, 18, 15, 0.42);
+}
+.flag-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(420px, calc(100vw - 40px));
+  padding: 20px;
+  background: var(--surface-card);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-card);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.16);
+}
+.flag-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.flag-modal-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.flag-modal-close {
+  width: 24px;
+  height: 24px;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--text-muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.flag-modal-close:hover {
+  color: var(--text-primary);
+  background: var(--surface-sunken);
+}
+.flag-modal-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.flag-modal-select {
+  width: 100%;
+}
+.flag-modal-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.flag-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--hairline);
+}
+
+/* ---------- 开屏 · 会议模式选择 ---------- */
+.mode-pick {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: min(560px, calc(100vw - 64px));
+  margin: 22px 0 4px;
+}
+.mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 18px 20px;
+  text-align: left;
+  font-family: inherit;
+  color: var(--stage-text-2, #b9b6b0);
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+.mode-card:hover {
+  border-color: rgba(201, 164, 105, 0.55);
+  background: rgba(201, 164, 105, 0.07);
+}
+.mode-card.on {
+  border-color: var(--stage-brass, #c9a469);
+  background: rgba(201, 164, 105, 0.12);
+}
+.mode-card-title {
+  font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
+  font-size: 19px;
+  font-weight: 500;
+  color: var(--stage-text, #f0eeea);
+}
+.mode-card-sub {
+  font-size: 12.5px;
+  color: var(--stage-text-3, #8b8883);
+}
+.mode-card-feats {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 4px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.mode-feat {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--stage-text-3, #8b8883);
+}
+.mode-feat::before {
+  content: "·";
+  margin-right: 6px;
+  color: var(--stage-brass, #c9a469);
+}
+
+@media (max-width: 560px) {
+  .mode-pick { grid-template-columns: 1fr; }
+}
+
+/* ---------- 主屏 · 动议与表决（整屏，仅安理会模式） ---------- */
+.motion-full {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  flex: 1;
+  min-height: 0;
+  padding: 8px 4px 0;
+}
+.motion-full-head {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.motion-full-title {
+  margin: 0;
+  font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif;
+  font-size: clamp(34px, 4.2vw, 62px);
+  font-weight: 500;
+  line-height: 1.15;
+  color: var(--stage-text);
+}
+.motion-full-sub {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--stage-text-2);
+  max-width: 72ch;
+}
+.motion-full-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 36px;
+  border-top: 1px solid var(--stage-line);
+  border-bottom: 1px solid var(--stage-line);
+}
+.motion-full-status { flex-shrink: 0; }
+.motion-full-votes {
+  display: flex;
+  align-items: flex-end;
+  gap: 0;
+}
+.motion-vote {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 0 68px;
+  border-left: 1px solid var(--stage-line);
+}
+.motion-vote:first-child { border-left: none; }
+.motion-vote-num {
+  font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif;
+  font-size: clamp(96px, 13vw, 196px);
+  font-weight: 500;
+  line-height: 1;
+  color: var(--stage-text);
+  font-variant-numeric: tabular-nums;
+}
+.motion-vote-num.ok { color: var(--stage-ok); }
+.motion-vote-num.bad { color: var(--stage-bad); }
+.motion-full-need {
+  margin: 0;
+  font-size: 15px;
+  color: var(--stage-text-3);
+}
+.motion-full-empty {
+  margin: auto;
+  font-size: 18px;
+  color: var(--stage-text-3);
+}
+.motion-full-foot {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ---------- 主屏 · 右下角动议卡片 ---------- */
+.motion-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.motion-type {
+  font-size: 19px;
+  font-weight: 500;
+  color: var(--stage-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.motion-title {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--stage-text-2);
+  max-height: 3em;
+  overflow: hidden;
+}
+.motion-votes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--stage-line);
+}
+.motion-need {
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--stage-line);
+  font-size: 12.5px;
+  color: var(--stage-text-3);
+}
+.motion-empty {
+  margin: auto 0;
+  font-size: 14px;
+  color: var(--stage-text-3);
+}
+
+
+/* ---------- 文件表决 · 手动宣布结果（通用模式） ---------- */
+.manual-result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--hairline);
+}
+.manual-label {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+

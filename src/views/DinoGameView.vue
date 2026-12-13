@@ -1,0 +1,372 @@
+<template>
+  <div class="h-screen flex flex-col bg-[#f7f7f7]" @contextmenu.prevent>
+    <header class="shrink-0 flex items-center justify-between px-5 py-3 bg-white border-b border-neutral-200">
+      <div class="font-serif text-lg font-bold text-neutral-800">🦖 小恐龙大冒险</div>
+      <div class="flex items-center gap-4 text-[13px] text-neutral-500">
+        <span>最高分 <b class="font-mono text-neutral-800">{{ String(best).padStart(5, '0') }}</b></span>
+        <button class="pkm-btn pkm-btn-sm" @click="closeWindow">
+          {{ isPopup ? '✕ 关闭窗口' : '← 返回' }}
+        </button>
+      </div>
+    </header>
+
+    <div class="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 px-6 py-4">
+      <div class="font-mono text-3xl font-bold tabular-nums text-neutral-700">
+        {{ String(score).padStart(5, '0') }}
+      </div>
+
+      <div class="relative w-full max-w-[980px] aspect-[980/260] select-none">
+        <canvas ref="canvasRef" class="w-full h-full block" @pointerdown="jump" />
+
+        <div
+          v-if="state !== 'running'"
+          class="absolute inset-0 flex flex-col items-center justify-center bg-white/80 backdrop-blur-[1px] px-6 text-center"
+        >
+          <template v-if="state === 'over'">
+            <div class="font-serif text-3xl font-bold text-neutral-800">游戏结束</div>
+            <div class="mt-3 flex items-end gap-6">
+              <div>
+                <div class="text-[11px] tracking-widest text-neutral-400 uppercase">本局得分</div>
+                <div class="font-mono text-4xl font-bold text-neutral-800 tabular-nums">{{ score }}</div>
+              </div>
+              <div>
+                <div class="text-[11px] tracking-widest text-neutral-400 uppercase">最高分</div>
+                <div class="font-mono text-2xl font-bold text-neutral-500 tabular-nums">{{ best }}</div>
+              </div>
+            </div>
+            <div class="flex gap-3 mt-5">
+              <button class="pkm-btn pkm-btn-primary" :disabled="!canRestart" @click="jump">
+                {{ canRestart ? '重新开始' : '稍候…' }}
+              </button>
+              <button class="pkm-btn" @click="state = 'ready'">返回菜单</button>
+              <button class="pkm-btn" @click="closeWindow">{{ isPopup ? '关闭窗口' : '返回' }}</button>
+            </div>
+            <div class="text-[12px] text-neutral-400 mt-3">空格 / ↑ 跳跃 · ↓ 下蹲</div>
+          </template>
+
+          <template v-else>
+            <div class="font-serif text-2xl font-bold text-neutral-800">准备好了吗？</div>
+            <div class="text-[13px] text-neutral-500 mt-3 leading-relaxed">
+              空格 / ↑ 跳跃 · ↓ 下蹲 · 鼠标点击画面也可跳跃
+            </div>
+            <button class="pkm-btn pkm-btn-primary mt-4" @click="jump">开始游戏</button>
+          </template>
+        </div>
+
+        <div
+          v-if="paused && state === 'running'"
+          class="absolute inset-0 flex items-center justify-center bg-white/70 font-serif text-xl text-neutral-600"
+        >
+          已暂停（点击画面继续）
+        </div>
+      </div>
+
+      <p class="text-[12px] text-neutral-400">这是独立窗口运行的小游戏，不会影响主屏与控制台的会议功能。</p>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref } from 'vue'
+
+const BEST_KEY = 'pkm-dino-best'
+const LOCAL_BEST_KEY = 'pkm-dino-best'
+
+const canvasRef = ref<HTMLCanvasElement | null>(null)
+const state = ref<'ready' | 'running' | 'over'>('ready')
+const score = ref(0)
+const best = ref(0)
+const paused = ref(false)
+/** 结束后短暂锁定输入，避免长按空格导致瞬间重开 */
+const canRestart = ref(false)
+let restartTimer: ReturnType<typeof setTimeout> | null = null
+
+const isPopup = typeof window !== 'undefined' && !!window.opener && window.opener !== window
+
+let ctx: CanvasRenderingContext2D | null = null
+let raf = 0
+let last = 0
+let W = 320
+let H = 160
+let ro: ResizeObserver | null = null
+
+const GROUND_PAD = 46
+const GRAVITY = 0.72
+const JUMP_V = -12.6
+
+const dino = { x: 60, w: 46, h: 48, duckH: 28, y: 0, vy: 0, onGround: true, ducking: false }
+let obstacles: { x: number; w: number; h: number; y: number }[] = []
+let clouds: { x: number; y: number; s: number }[] = []
+let speed = 5
+let distance = 0
+let spawnTimer = 0
+
+function groundY(): number {
+  return H - GROUND_PAD
+}
+
+function reset(): void {
+  obstacles = []
+  clouds = []
+  speed = 5
+  distance = 0
+  spawnTimer = 40
+  score.value = 0
+  dino.ducking = false
+  dino.onGround = true
+  dino.vy = 0
+  dino.y = groundY() - dino.h
+}
+
+function loadBest(): number {
+  try {
+    return Number(localStorage.getItem(LOCAL_BEST_KEY)) || 0
+  } catch {
+    return 0
+  }
+}
+
+function saveBest(v: number): void {
+  try {
+    localStorage.setItem(BEST_KEY, String(v))
+  } catch {
+    /* ignore */
+  }
+}
+
+function resize(): void {
+  const el = canvasRef.value
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  if (rect.width < 10 || rect.height < 10) return
+  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  W = rect.width
+  H = rect.height
+  el.width = Math.floor(W * dpr)
+  el.height = Math.floor(H * dpr)
+  ctx = el.getContext('2d')
+  ctx?.setTransform(dpr, 0, 0, dpr, 0, 0)
+  if (state.value !== 'running') dino.y = groundY() - dino.h
+  draw()
+}
+
+function jump(): void {
+  if (state.value === 'ready') {
+    state.value = 'running'
+    paused.value = false
+    reset()
+    return
+  }
+  if (state.value === 'over') {
+    // 结束后需等待锁定时间，且不响应长按自动重复
+    if (!canRestart.value) return
+    state.value = 'running'
+    paused.value = false
+    reset()
+    return
+  }
+  if (paused.value) {
+    paused.value = false
+    return
+  }
+  if (dino.onGround) {
+    dino.vy = JUMP_V
+    dino.onGround = false
+  }
+}
+
+function setDuck(on: boolean): void {
+  dino.ducking = on && state.value === 'running' && dino.onGround
+}
+
+function gameOver(): void {
+  state.value = 'over'
+  canRestart.value = false
+  if (score.value > best.value) {
+    best.value = score.value
+    saveBest(best.value)
+  }
+  if (restartTimer) clearTimeout(restartTimer)
+  restartTimer = setTimeout(() => {
+    canRestart.value = true
+  }, 800)
+}
+
+function update(dt: number): void {
+  speed = Math.min(14, 5 + distance / 900)
+  distance += speed * dt
+  score.value = Math.floor(distance / 10)
+
+  // 恐龙物理
+  dino.vy += GRAVITY * dt
+  dino.y += dino.vy * dt
+  const targetH = dino.ducking && dino.onGround ? dino.duckH : dino.h
+  const gy = groundY() - targetH
+  if (dino.y >= gy) {
+    dino.y = gy
+    dino.vy = 0
+    dino.onGround = true
+  }
+
+  // 生成障碍
+  spawnTimer -= dt
+  if (spawnTimer <= 0) {
+    const h = 34 + Math.random() * 36
+    const w = 18 + Math.random() * 22
+    obstacles.push({ x: W + 24, w, h, y: groundY() - h })
+    spawnTimer = (55 + Math.random() * 70) / (speed / 5)
+  }
+  for (const o of obstacles) o.x -= speed * dt
+  obstacles = obstacles.filter((o) => o.x + o.w > -24)
+
+  // 云
+  if (Math.random() < 0.012) {
+    clouds.push({ x: W + 40, y: 24 + Math.random() * 70, s: 0.6 + Math.random() * 0.9 })
+  }
+  for (const c of clouds) c.x -= speed * 0.25 * dt
+  clouds = clouds.filter((c) => c.x > -80)
+
+  // 碰撞
+  const dw = dino.ducking ? 62 : dino.w
+  const dh = dino.ducking ? dino.duckH : dino.h
+  const box = { x: dino.x + 8, y: dino.y + 6, w: dw - 16, h: dh - 12 }
+  for (const o of obstacles) {
+    if (
+      box.x < o.x + o.w &&
+      box.x + box.w > o.x &&
+      box.y < o.y + o.h &&
+      box.y + box.h > o.y
+    ) {
+      gameOver()
+      return
+    }
+  }
+}
+
+function drawDino(): void {
+  if (!ctx) return
+  const duck = dino.ducking
+  const w = duck ? 62 : dino.w
+  const h = duck ? dino.duckH : dino.h
+  const x = dino.x
+  const y = dino.y
+  ctx.fillStyle = '#3a3a3a'
+  // 身体
+  ctx.fillRect(x + 6, y + (duck ? 6 : 16), w - 18, h - (duck ? 6 : 24))
+  // 头
+  ctx.fillRect(x + w - 20, y + (duck ? 0 : 2), 18, 16)
+  // 尾巴
+  ctx.fillRect(x, y + (duck ? 8 : 20), 8, 9)
+  // 眼睛
+  ctx.fillStyle = '#f7f7f7'
+  ctx.fillRect(x + w - 9, y + (duck ? 3 : 6), 3, 3)
+  // 腿
+  ctx.fillStyle = '#3a3a3a'
+  const legPhase = Math.floor(performance.now() / 110) % 2
+  const legY = y + h - 9
+  ctx.fillRect(x + 12, legY, 6, 9 - (legPhase ? 3 : 0))
+  ctx.fillRect(x + 24, legY, 6, 9 - (legPhase ? 0 : 3))
+}
+
+function draw(): void {
+  if (!ctx) return
+  ctx.clearRect(0, 0, W, H)
+
+  // 地面
+  ctx.strokeStyle = '#8a8a8a'
+  ctx.lineWidth = 2
+  ctx.beginPath()
+  ctx.moveTo(0, groundY())
+  ctx.lineTo(W, groundY())
+  ctx.stroke()
+
+  // 地面碎石（随距离滚动）
+  ctx.fillStyle = '#cfcfcf'
+  const offset = distance % 60
+  for (let x = -offset; x < W; x += 60) {
+    ctx.fillRect(x, groundY() + 8, 14, 2)
+    ctx.fillRect(x + 30, groundY() + 16, 8, 2)
+  }
+
+  // 云
+  ctx.fillStyle = '#dcdcdc'
+  for (const c of clouds) {
+    ctx.beginPath()
+    ctx.arc(c.x, c.y, 13 * c.s, 0, Math.PI * 2)
+    ctx.arc(c.x + 15 * c.s, c.y + 3, 10 * c.s, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  // 障碍（仙人掌）
+  ctx.fillStyle = '#535353'
+  for (const o of obstacles) {
+    const cx = o.x + o.w / 2
+    ctx.fillRect(cx - 4, o.y, 8, o.h)
+    ctx.fillRect(cx - o.w / 2 + 2, o.y + o.h * 0.32, 6, o.h * 0.42)
+    ctx.fillRect(cx + o.w / 2 - 8, o.y + o.h * 0.2, 6, o.h * 0.5)
+    ctx.fillRect(cx - 3, o.y + 4, 6, 6)
+  }
+
+  drawDino()
+}
+
+function frame(now: number): void {
+  const dt = Math.min(2.8, (now - (last || now)) / 16.666)
+  last = now
+  if (!paused.value && state.value === 'running') update(dt)
+  draw()
+  raf = requestAnimationFrame(frame)
+}
+
+function onKeydown(e: KeyboardEvent): void {
+  // 忽略长按产生的自动重复，避免结束后瞬间重开
+  if (e.repeat) return
+  if (e.key === ' ' || e.key === 'ArrowUp' || e.key === 'Enter') {
+    e.preventDefault()
+    jump()
+    return
+  }
+  if (e.key === 'ArrowDown') {
+    e.preventDefault()
+    setDuck(true)
+    return
+  }
+  if (e.key === 'Escape') closeWindow()
+}
+
+function onKeyup(e: KeyboardEvent): void {
+  if (e.key === 'ArrowDown') setDuck(false)
+}
+
+function onVisibility(): void {
+  if (document.visibilityState === 'hidden') paused.value = true
+}
+
+function closeWindow(): void {
+  if (isPopup) window.close()
+  else window.history.back()
+}
+
+onMounted(() => {
+  best.value = loadBest()
+  reset()
+  resize()
+  ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => resize()) : null
+  if (ro && canvasRef.value) ro.observe(canvasRef.value)
+  window.addEventListener('resize', resize)
+  window.addEventListener('keydown', onKeydown)
+  window.addEventListener('keyup', onKeyup)
+  document.addEventListener('visibilitychange', onVisibility)
+  raf = requestAnimationFrame(frame)
+})
+
+onUnmounted(() => {
+  cancelAnimationFrame(raf)
+  if (restartTimer) clearTimeout(restartTimer)
+  ro?.disconnect()
+  window.removeEventListener('resize', resize)
+  window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('keyup', onKeyup)
+  document.removeEventListener('visibilitychange', onVisibility)
+})
+</script>
