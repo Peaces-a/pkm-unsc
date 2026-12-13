@@ -1,5 +1,5 @@
 /* POST /api/verify  { token } → { valid, username, role, exp } */
-import { verifyToken, handlePreflight, json, getAccount } from './_lib/auth'
+import { verifyToken, handlePreflight, json, getAccount } from './lib/auth'
 
 export default async function handler(req: any, res: any) {
   if (handlePreflight(req, res)) return

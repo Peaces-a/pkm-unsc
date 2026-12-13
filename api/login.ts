@@ -1,6 +1,6 @@
 /* POST /api/login  { username, password } → { token, exp, role, username } */
 import bcrypt from 'bcryptjs'
-import { getAccount, signToken, TOKEN_TTL_MS, handlePreflight, json } from './_lib/auth'
+import { getAccount, signToken, TOKEN_TTL_MS, handlePreflight, json } from './lib/auth'
 
 export default async function handler(req: any, res: any) {
   if (handlePreflight(req, res)) return

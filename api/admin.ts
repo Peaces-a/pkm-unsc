@@ -16,7 +16,7 @@ import {
   handlePreflight,
   json,
   type Account,
-} from './_lib/auth'
+} from './lib/auth'
 
 /** 从 Authorization: Bearer <token> 解析并校验管理员身份 */
 function requireAdmin(req: any): { ok: true; username: string } | { ok: false; code: number; msg: string } {
