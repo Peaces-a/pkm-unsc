@@ -13,7 +13,7 @@ export default async function handler(req: any, res: any) {
     const acc = await getAccount(String(username))
     /*
      * 账号不存在 / 已禁用 / 密码错误，一律返回同一句提示，
-     * 避免被用来探测"哪些用户名存在"。
+     * 避免被用来探测「哪些用户名存在」。
      */
     if (!acc || acc.disabled) {
       return json(res, 401, { error: '账号或密码错误' })
@@ -26,7 +26,12 @@ export default async function handler(req: any, res: any) {
     const token = signToken({ u: String(username), exp, role: acc.role })
     return json(res, 200, { token, exp, role: acc.role, username })
   } catch (err) {
-    console.error('[login]', err)
-    return json(res, 500, { error: '服务暂时不可用，请稍后再试' })
+    /*
+     * 把真实原因同时写进日志和响应（响应里也带，便于没有日志权限时排查）。
+     * 这些是配置类错误，不含用户敏感信息。
+     */
+    const msg = err instanceof Error ? err.message : String(err)
+    console.error('[login]', msg)
+    return json(res, 500, { error: msg })
   }
 }
