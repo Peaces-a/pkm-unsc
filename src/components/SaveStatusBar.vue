@@ -21,6 +21,21 @@
       <Icon name="refresh" :size="13" />
       <span>重置会议</span>
     </button>
+
+    <!-- 账号：管理员可见「账号管理」，所有人可见当前账号与退出 -->
+    <div v-if="auth.authed" class="account-block">
+      <div class="account-row">
+        <span class="account-name" :title="auth.user?.username">{{ auth.user?.username }}</span>
+        <span class="account-role">{{ auth.isAdmin ? '管理员' : '用户' }}</span>
+        <span class="grow" />
+        <button class="account-link" type="button" @click="onLogout">退出</button>
+      </div>
+      <RouterLink v-if="auth.isAdmin" to="/admin" class="account-admin">
+        <Icon name="sliders" :size="13" />
+        <span>账号管理</span>
+      </RouterLink>
+    </div>
+
     <input ref="fileInput" type="file" accept=".json" class="hidden-input" @change="onFile" />
     <dl class="shortcuts">
       <div><dt>保存</dt><dd>Ctrl S</dd></div>
@@ -38,12 +53,34 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useDialog, useMessage } from 'naive-ui'
 import Icon from '@/components/Icon.vue'
 import { markJustReset } from '@/core/mode'
+import { RouterLink, useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/useAuthStore'
 import { SAVE_NOTICE_EVERY, useConferenceStore } from '@/stores/useConferenceStore'
 import { useSyncStore } from '@/stores/useSyncStore'
 
 const conference = useConferenceStore()
 const message = useMessage()
 const dialog = useDialog()
+const auth = useAuthStore()
+const router = useRouter()
+
+/** 退出登录：清凭证后回登录页 */
+async function onLogout(): Promise<void> {
+  dialog.warning({
+    title: '退出登录',
+    content: '退出后需要重新输入账号密码才能进入。会议数据已保存在本地，不会丢失。',
+    positiveText: '退出',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      /*
+       * 冻结保存：退出时页面会跳转，pagehide 会把当前内存状态写回，
+       * 但不是问题 —— 这里要保留数据，所以不冻结，只清登录凭证。
+       */
+      await auth.logout()
+      router.replace('/login')
+    },
+  })
+}
 
 // 自动保存提示：每 N 次保存提示一次，避免刷屏
 watch(
@@ -294,6 +331,69 @@ function onFile(e: Event): void {
 .reset-btn:active {
   translate: 0 1px;
 }
+
+/* ---------- 账号区（侧栏底部） ---------- */
+.account-block {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(233, 237, 241, 0.09);
+}
+.account-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+.account-name {
+  max-width: 90px;
+  font-size: 12px;
+  color: rgba(233, 237, 241, 0.72);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-role {
+  padding: 0 5px;
+  font-size: 10.5px;
+  line-height: 15px;
+  color: rgba(233, 237, 241, 0.42);
+  border: 1px solid rgba(233, 237, 241, 0.14);
+  border-radius: 3px;
+}
+.account-link {
+  font-family: inherit;
+  font-size: 11.5px;
+  color: rgba(233, 237, 241, 0.42);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  transition: color 140ms ease;
+}
+.account-link:hover {
+  color: rgba(233, 237, 241, 0.8);
+}
+.account-admin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: rgba(233, 237, 241, 0.6);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(233, 237, 241, 0.12);
+  border-radius: var(--radius-control, 6px);
+  text-decoration: none;
+  transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+.account-admin:hover {
+  color: #f0eeea;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(233, 237, 241, 0.22);
+}
+
 
 </style>
 
