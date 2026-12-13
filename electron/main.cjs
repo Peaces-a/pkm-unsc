@@ -129,7 +129,15 @@ ipcMain.handle('auth:login', async (_e, username, password) => {
       exp: r.data.exp,
     }
     saveAuth(r.data.token, user)
-    return { ok: true, user }
+    /*
+     * 同时把 token 交给渲染进程。
+     *
+     * 账号管理页要用 Authorization: Bearer <token> 调 /api/admin，
+     * 它读的是 localStorage['pkm-auth-token']。
+     * 只把 token 留在主进程的加密文件里，那边会拿到空串 → 401「登录已过期」。
+     * 主进程仍保留加密副本用于启动校验，两者并存。
+     */
+    return { ok: true, user, token: r.data.token }
   } catch (e) {
     return { ok: false, error: '无法连接服务器，请检查网络' }
   }
@@ -158,12 +166,14 @@ ipcMain.handle('auth:check', async () => {
       return {
         valid: true,
         user: { username: r.data.username, role: r.data.role, exp: r.data.exp },
+        // 冷启动时同样要把 token 交给渲染进程，供管理页使用
+        token,
       }
     }
   } catch {
     /* 断网：信任本地有效期 */
   }
-  return { valid: true, user }
+  return { valid: true, user, token }
 })
 
 ipcMain.handle('auth:logout', async () => {

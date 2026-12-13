@@ -24,8 +24,11 @@ export interface AuthUser {
 
 /** Electron preload 暴露的桥 */
 interface PkmBridge {
-  login: (u: string, p: string) => Promise<{ ok: boolean; user?: AuthUser; error?: string }>
-  checkAuth: () => Promise<{ valid: boolean; user?: AuthUser }>
+  login: (
+    u: string,
+    p: string
+  ) => Promise<{ ok: boolean; user?: AuthUser; error?: string; token?: string }>
+  checkAuth: () => Promise<{ valid: boolean; user?: AuthUser; token?: string }>
   logout: () => Promise<void>
   openMainScreen: () => Promise<void>
 }
@@ -89,7 +92,12 @@ export const useAuthStore = defineStore('auth', () => {
         // Electron：主进程持有加密 Token，并会向云端复核
         const r = await window.pkm!.checkAuth()
         user.value = r.valid ? (r.user ?? null) : null
-        if (!r.valid) clearLocal()
+        if (!r.valid) {
+          clearLocal()
+          return
+        }
+        // 冷启动后把 token 同步给渲染进程，供管理页等接口使用
+        if (r.user && r.token) saveLocal(r.user, r.token)
         return
       }
 
@@ -136,7 +144,14 @@ export const useAuthStore = defineStore('auth', () => {
       if (isElectron()) {
         const r = await window.pkm!.login(username, password)
         if (!r.ok) return { ok: false, error: r.error ?? '登录失败' }
-        user.value = r.user ?? null
+        const u = r.user ?? null
+        user.value = u
+        /*
+         * 账号管理页用 localStorage 里的 token 调 /api/admin。
+         * 主进程虽然把 token 加密存在本地，但那对渲染进程不可见 ——
+         * 不写这一份，管理页拿到的就是空串，一进去就 401「登录已过期」。
+         */
+        if (u && r.token) saveLocal(u, r.token)
         return { ok: true }
       }
 
