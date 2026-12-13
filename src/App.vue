@@ -8,26 +8,33 @@
       <n-dialog-provider>
         <n-notification-provider>
           <!--
-            登录门禁：未登录时只渲染登录页，不挂载主应用。
+            登录门禁：未登录时只渲染登录页，且**不渲染开屏**。
             主屏 / 话术库等副窗口（auxWindow）不拦截 ——
             它们由已登录的控制台通过 window.open 打开，属于受信窗口。
           -->
-          <div v-if="authGateReady" class="h-full">
-            <RouterView v-if="canRender" />
-            <LoginView v-else />
+          <div v-if="authGateReady && !canRender" class="h-full">
+            <LoginView />
           </div>
+          <template v-else-if="authGateReady">
+            <div class="h-full">
+              <RouterView />
+            </div>
+            <!--
+              角色判定完成前（roleReady=false）先不渲染开屏：
+              否则首帧按「等待态」布局渲染，路由就绪后又切成「选择页」布局，
+              logo 会在两种居中方式之间跳一下。
+
+              开屏（会议模式选择）必须放在登录门禁**之后**：
+              未登录时只看到登录页，登录成功后才谈选择会议模式。
+            -->
+            <SplashScreen
+              v-if="roleReady"
+              :open="splashVisible"
+              :interactive="isControl"
+              @enter="enter"
+            />
+          </template>
           <div v-else class="h-full" />
-          <!--
-            角色判定完成前（roleReady=false）先不渲染开屏：
-            否则首帧按「等待态」布局渲染，路由就绪后又切成「选择页」布局，
-            logo 会在两种居中方式之间跳一下。
-          -->
-          <SplashScreen
-            v-if="roleReady"
-            :open="splashVisible"
-            :interactive="isControl"
-            @enter="enter"
-          />
         </n-notification-provider>
       </n-dialog-provider>
     </n-message-provider>

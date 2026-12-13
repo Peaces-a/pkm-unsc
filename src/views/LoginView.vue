@@ -1,47 +1,51 @@
 <template>
-  <div class="login-root">
-    <WaitAmbience :active="true" :strong="true" />
-
-    <form class="login-card" @submit.prevent="onSubmit">
-      <div class="logo-wrap">
-        <img class="logo-img" :src="logoUrl" alt="" draggable="false" />
+  <div class="gate">
+    <form class="gate-form" @submit.prevent="onSubmit">
+      <div class="gate-mark">
+        <img class="gate-logo" :src="logoUrl" alt="" draggable="false" />
       </div>
-      <h1 class="login-title">PKMUN</h1>
-      <p class="login-sub">通用会议主持系统</p>
 
-      <label class="field">
-        <span class="field-label">账号</span>
-        <input
-          v-model="username"
-          class="field-input"
-          type="text"
-          autocomplete="username"
-          placeholder="请输入账号"
-          :disabled="busy"
-        />
-      </label>
+      <h1 class="gate-title">PKMUN</h1>
+      <p class="gate-sub">通用会议主持系统</p>
 
-      <label class="field">
-        <span class="field-label">密码</span>
-        <input
-          v-model="password"
-          class="field-input"
-          type="password"
-          autocomplete="current-password"
-          placeholder="请输入密码"
-          :disabled="busy"
-        />
-      </label>
+      <div class="gate-fields">
+        <label class="gate-row">
+          <span class="gate-label">账号</span>
+          <input
+            v-model="username"
+            class="gate-input"
+            type="text"
+            autocomplete="username"
+            spellcheck="false"
+            :disabled="busy"
+          />
+        </label>
 
-      <p v-if="error" class="login-error">{{ error }}</p>
-      <p v-if="locked" class="login-error">尝试次数过多，请 {{ lockLeft }} 秒后再试</p>
+        <label class="gate-row">
+          <span class="gate-label">密码</span>
+          <input
+            v-model="password"
+            class="gate-input"
+            type="password"
+            autocomplete="current-password"
+            :disabled="busy"
+          />
+        </label>
+      </div>
 
-      <button class="login-btn" type="submit" :disabled="busy || locked">
-        {{ busy ? '正在验证…' : '登 录' }}
+      <p v-if="error" class="gate-msg gate-msg-error">{{ error }}</p>
+      <p v-else-if="locked" class="gate-msg gate-msg-error">尝试次数过多，{{ lockLeft }} 秒后可再试</p>
+      <p v-else-if="auth.offline" class="gate-msg">网络不可用，正在使用本地凭证</p>
+
+      <button class="gate-submit" type="submit" :disabled="busy || locked">
+        {{ busy ? '正在校验' : '登 录' }}
       </button>
 
-      <p class="login-foot">
-        {{ offlineHint || '登录信息由云端校验，离线时凭本地凭证可继续使用 10 小时' }}
+      <div class="gate-rule" />
+      <p class="gate-foot">
+        <span>凭证由云端校验</span>
+        <span class="gate-dot" aria-hidden="true" />
+        <span>离线有效期 10 小时</span>
       </p>
     </form>
   </div>
@@ -50,7 +54,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import logoUrl from '@/assets/logo.jpg'
-import WaitAmbience from '@/components/WaitAmbience.vue'
 import { useAuthStore } from '@/stores/useAuthStore'
 
 const auth = useAuthStore()
@@ -60,7 +63,7 @@ const password = ref('')
 const busy = ref(false)
 const error = ref('')
 
-/* ---------- 输错锁定：5 次失败锁 60 秒 ---------- */
+/* 输错锁定：5 次失败锁 60 秒。计数落 localStorage，刷新不清零。 */
 const FAIL_KEY = 'pkm-login-fail'
 const fails = ref(0)
 const lockUntil = ref(0)
@@ -69,9 +72,6 @@ let tick: ReturnType<typeof setInterval> | null = null
 
 const locked = computed(() => lockUntil.value > now.value)
 const lockLeft = computed(() => Math.max(0, Math.ceil((lockUntil.value - now.value) / 1000)))
-const offlineHint = computed(() =>
-  auth.offline ? '当前网络不可用，正在使用本地凭证（10 小时内有效）' : ''
-)
 
 onMounted(() => {
   try {
@@ -82,7 +82,7 @@ onMounted(() => {
       lockUntil.value = s.until ?? 0
     }
   } catch {
-    /* ignore */
+    /* 忽略损坏数据 */
   }
   tick = setInterval(() => (now.value = Date.now()), 500)
 })
@@ -100,7 +100,7 @@ function recordFail(): void {
   try {
     localStorage.setItem(FAIL_KEY, JSON.stringify({ n: fails.value, until: lockUntil.value }))
   } catch {
-    /* ignore */
+    /* 隐私模式忽略 */
   }
 }
 
@@ -110,21 +110,23 @@ function clearFail(): void {
   try {
     localStorage.removeItem(FAIL_KEY)
   } catch {
-    /* ignore */
+    /* 忽略 */
   }
 }
 
 async function onSubmit(): Promise<void> {
   if (busy.value || locked.value) return
   error.value = ''
-  if (!username.value.trim() || !password.value) {
+
+  const name = username.value.trim()
+  if (!name || !password.value) {
     error.value = '请输入账号和密码'
     return
   }
 
   busy.value = true
   try {
-    const r = await auth.login(username.value.trim(), password.value)
+    const r = await auth.login(name, password.value)
     if (r.ok) {
       clearFail()
       password.value = ''
@@ -139,130 +141,179 @@ async function onSubmit(): Promise<void> {
 </script>
 
 <style scoped>
-.login-root {
+/*
+ * 登录页：与开屏页同一套深色会场语言。
+ * 不加卡片、不加玻璃模糊 —— 场内只有一块浮起的标牌，其余全部是空气。
+ */
+.gate {
   position: fixed;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--stage-deep, #101216);
-  overflow-y: auto;
   padding: 24px;
+  background: var(--surface-deep);
+  overflow-y: auto;
 }
 
-.login-card {
-  position: relative;
-  z-index: 10;
+.gate-form {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 14px;
-  width: min(380px, 100%);
-  padding: 36px 32px 28px;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 12px;
-  backdrop-filter: blur(8px);
+  width: min(340px, 100%);
 }
 
-/* logo 用 screen 混合去黑底：不能给容器加 transform / isolation */
-.logo-wrap {
-  width: 108px;
-  height: 108px;
-  margin: 0 auto 4px;
+/* ---------- 标牌 ---------- */
+.gate-mark {
+  width: 84px;
+  height: 84px;
+  margin: 0 auto 20px;
   overflow: hidden;
 }
-.logo-img {
+.gate-logo {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
+  /* 反相 + screen 去掉图片黑底；容器不能加 transform，否则混合模式失效 */
   filter: invert(1);
   mix-blend-mode: screen;
 }
 
-.login-title {
+.gate-title {
   margin: 0;
   font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif;
-  font-size: 24px;
+  font-size: 30px;
   font-weight: 500;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.22em;
+  text-indent: 0.22em;
+  line-height: 1.2;
   text-align: center;
-  color: #f0eeea;
-}
-.login-sub {
-  margin: 0 0 8px;
-  font-size: 12px;
-  letter-spacing: 0.1em;
-  text-align: center;
-  color: #8b8883;
+  color: #eef1f5;
 }
 
-.field {
+.gate-sub {
+  margin: 8px 0 0;
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  text-indent: 0.18em;
+  text-align: center;
+  color: #6c6862;
+}
+
+/* ---------- 输入 ---------- */
+.gate-fields {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 16px;
+  margin-top: 36px;
 }
-.field-label {
-  font-size: 12px;
-  color: #8b8883;
+
+.gate-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
-.field-input {
+
+.gate-label {
+  font-size: 11.5px;
+  letter-spacing: 0.12em;
+  color: #6c6862;
+}
+
+.gate-input {
+  width: 100%;
   height: 40px;
   padding: 0 12px;
   font-family: inherit;
   font-size: 14px;
-  color: #f0eeea;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 6px;
+  color: #eae5db;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(233, 228, 216, 0.12);
+  border-radius: 2px;
   outline: none;
-  transition: border-color 150ms ease, background-color 150ms ease;
+  transition: border-color 160ms ease, background-color 160ms ease;
 }
-.field-input:focus {
-  border-color: rgba(201, 164, 105, 0.6);
-  background: rgba(201, 164, 105, 0.06);
+.gate-input:hover:not(:disabled) {
+  border-color: rgba(233, 228, 216, 0.22);
 }
-.field-input:disabled {
-  opacity: 0.5;
+.gate-input:focus {
+  border-color: rgba(201, 164, 105, 0.7);
+  background: rgba(201, 164, 105, 0.05);
 }
-
-.login-error {
-  margin: 0;
-  font-size: 12.5px;
-  color: #d9696b;
+.gate-input:disabled {
+  opacity: 0.45;
 }
 
-.login-btn {
-  height: 42px;
-  margin-top: 6px;
-  font-family: inherit;
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0.24em;
-  text-indent: 0.24em;
-  color: #1a1c1f;
-  background: #c9a469;
-  border: none;
-  border-radius: 6px;
+/* ---------- 提示 ---------- */
+.gate-msg {
+  margin: 16px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #7d786e;
+}
+.gate-msg-error {
+  color: #c47b7b;
+}
+
+/* ---------- 主按钮：与开屏页同一枚细描边徽记 ---------- */
+.gate-submit {
+  margin-top: 28px;
+  padding: 13px 0;
+  font-family: Georgia, 'Songti SC', serif;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.4em;
+  text-indent: 0.4em;
+  color: #eae5db;
+  background: transparent;
+  border: 1px solid rgba(233, 228, 216, 0.34);
+  border-radius: 2px;
   cursor: pointer;
-  transition: background-color 150ms ease, transform 100ms ease;
+  transition: border-color 180ms ease, background-color 180ms ease, color 180ms ease;
 }
-.login-btn:hover:not(:disabled) {
-  background: #d8b47a;
+.gate-submit:hover:not(:disabled) {
+  color: #f4f1ea;
+  border-color: rgba(201, 164, 105, 0.62);
+  background: rgba(201, 164, 105, 0.07);
 }
-.login-btn:active:not(:disabled) {
-  transform: translateY(1px);
+.gate-submit:active:not(:disabled) {
+  translate: 0 1px;
 }
-.login-btn:disabled {
-  opacity: 0.5;
+.gate-submit:disabled {
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
-.login-foot {
-  margin: 4px 0 0;
-  font-size: 11.5px;
-  line-height: 1.6;
-  text-align: center;
-  color: #6c6862;
+/* ---------- 页脚 ---------- */
+.gate-rule {
+  height: 1px;
+  margin: 32px 0 16px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.gate-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: #4f4c47;
+}
+.gate-dot {
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: #4f4c47;
+}
+
+@media (max-height: 700px) {
+  .gate-mark { width: 64px; height: 64px; margin-bottom: 16px; }
+  .gate-title { font-size: 26px; }
+  .gate-fields { margin-top: 28px; }
+  .gate-submit { margin-top: 24px; }
+  .gate-rule { margin: 24px 0 12px; }
 }
 </style>
