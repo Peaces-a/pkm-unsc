@@ -146,11 +146,16 @@
 
       <div class="card">
         <h2 class="card-title">Windows 客户端</h2>
-        <a class="btn" id="dl" href="#" download>下载安装包</a>
+        <a class="btn" id="dl" href="#" rel="noopener">下载安装包</a>
         <p class="note">
           下载后双击安装即可。安装前请先关闭正在运行的 PKMUN。
         </p>
         <p class="note" id="size"></p>
+        <p class="note" style="margin-top: 10px">
+          安装包托管在 GitHub。若下载缓慢，可在
+          <a id="rel" href="#" style="color: var(--brass)" rel="noopener">Release 页面</a>
+          使用迅雷、IDM 等工具下载，或联系管理员获取网盘镜像。
+        </p>
       </div>
 
       <div class="card">
@@ -185,25 +190,22 @@
             ul.appendChild(li)
           }
 
-          /* 安装包地址：与 exe 同名的构建产物，放在站点根目录 */
-          const exe = '/PKMUN-Setup-' + v.version + '.exe'
+          /*
+           * 安装包托管在 GitHub Releases（免费、无容量限制）。
+           * version.json 的 download 字段是直链，url 是 Release 页面。
+           * 文件大小写死在这里 —— 跨域 HEAD 拿不到 content-length。
+           */
+          const exe = v.download || '/PKMUN-Setup-' + v.version + '.exe'
           const a = document.getElementById('dl')
           a.href = exe
           a.textContent = '下载 PKMUN-Setup-' + v.version + '.exe'
 
-          /* 探测文件是否存在与大小，给用户一个心理预期 */
-          fetch(exe, { method: 'HEAD' })
-            .then((r) => {
-              const len = r.headers.get('content-length')
-              if (r.ok && len) {
-                document.getElementById('size').textContent =
-                  '文件大小 ' + (Number(len) / 1024 / 1024).toFixed(0) + ' MB'
-              } else if (!r.ok) {
-                document.getElementById('size').textContent =
-                  '安装包暂未上传，请联系管理员'
-              }
-            })
-            .catch(() => {})
+          const rel = document.getElementById('rel')
+          if (v.url) rel.href = v.url
+
+          if (v.size) {
+            document.getElementById('size').textContent = '文件大小 ' + v.size
+          }
         })
         .catch(() => {})
     </script>
