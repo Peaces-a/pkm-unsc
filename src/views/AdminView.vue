@@ -73,7 +73,8 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { useDialog, useMessage } from 'naive-ui'
-import { useAuthStore, isElectron } from '@/stores/useAuthStore'
+import { useAuthStore } from '@/stores/useAuthStore'
+import { apiUrl } from '@/core/api'
 
 interface Acc {
   username: string
@@ -94,11 +95,7 @@ const editing = ref<string | null>(null)
 
 const form = reactive({ username: '', password: '', role: 'user' as 'admin' | 'user' })
 
-const API_BASE = (): string => {
-  const fromEnv = import.meta.env.VITE_API_BASE as string | undefined
-  if (fromEnv) return fromEnv.replace(/\/$/, '')
-  return isElectron() ? 'https://pkm-unsc.vercel.app' : ''
-}
+
 
 function fmt(ts: number): string {
   try {
@@ -109,7 +106,7 @@ function fmt(ts: number): string {
 }
 
 async function call(method: string, body?: unknown, query?: string): Promise<any> {
-  const url = `${API_BASE()}/api/admin${query ?? ''}`
+  const url = apiUrl('/api/admin') + (query ?? '')
   const res = await fetch(url, {
     method,
     headers: {

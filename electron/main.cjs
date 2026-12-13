@@ -9,8 +9,12 @@ const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 
-/** 云端 API 地址（打包时可通过环境变量覆盖） */
-const API_BASE = process.env.PKM_API_BASE || 'https://pkm-unsc.vercel.app'
+/**
+ * 云端 API 地址。
+ * 默认值就是线上正式域名；换域名时改这一行，或打包时用环境变量覆盖：
+ *   PKM_API_BASE=https://your-domain.com npm run electron:build
+ */
+const API_BASE = process.env.PKM_API_BASE || 'https://peace8.dpdns.org'
 
 /** Token 有效期：10 小时（与云端一致，断网时靠它判断） */
 const TOKEN_TTL_MS = 10 * 60 * 60 * 1000

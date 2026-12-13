@@ -11,6 +11,7 @@
  * ============================================================ */
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
+import { apiUrl, isElectron as isElectronEnv } from '@/core/api'
 
 export type AuthRole = 'admin' | 'user'
 
@@ -35,19 +36,11 @@ declare global {
   }
 }
 
-/** 是否运行在 Electron 客户端里 */
-export const isElectron = (): boolean => typeof window !== 'undefined' && !!window.pkm
+/** 是否运行在 Electron 客户端里（统一实现见 @/core/api） */
+export const isElectron = isElectronEnv
 
 const LS_TOKEN = 'pkm-auth-token'
 const LS_USER = 'pkm-auth-user'
-
-/** API 基址：Electron 需要绝对地址，浏览器用同源相对路径 */
-const API_BASE = (): string => {
-  const fromEnv = import.meta.env.VITE_API_BASE as string | undefined
-  if (fromEnv) return fromEnv.replace(/\/$/, '')
-  // Electron 下 file:// 协议没有同源，必须指向线上地址
-  return isElectron() ? 'https://pkm-unsc.vercel.app' : ''
-}
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<AuthUser | null>(null)
@@ -118,7 +111,7 @@ export const useAuthStore = defineStore('auth', () => {
       const token = localStorage.getItem(LS_TOKEN)
       if (token) {
         try {
-          const res = await fetch(`${API_BASE()}/api/verify`, {
+          const res = await fetch(apiUrl('/api/verify'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ token }),
@@ -147,7 +140,7 @@ export const useAuthStore = defineStore('auth', () => {
         return { ok: true }
       }
 
-      const res = await fetch(`${API_BASE()}/api/login`, {
+      const res = await fetch(apiUrl('/api/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password }),
