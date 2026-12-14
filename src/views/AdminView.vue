@@ -73,15 +73,30 @@
         >
           <span class="acc-name">{{ a.username }}</span>
           <span class="acc-role">{{ a.role === 'admin' ? '管理员' : '普通用户' }}</span>
+          <span v-if="a.protected" class="acc-guard" title="受保护账号，不可删除或停用">受保护</span>
           <span class="acc-date">{{ fmt(a.created) }}</span>
           <span v-if="a.disabled" class="acc-off">已停用</span>
           <span class="grow" />
 
           <button class="btn btn-sm" type="button" @click="startEdit(a)">重置密码</button>
-          <button class="btn btn-sm" type="button" @click="toggleDisabled(a)">
+          <button
+            class="btn btn-sm"
+            type="button"
+            :disabled="a.protected && !a.disabled"
+            :title="a.protected ? '受保护账号不可停用' : ''"
+            @click="toggleDisabled(a)"
+          >
             {{ a.disabled ? '启用' : '停用' }}
           </button>
-          <button class="btn btn-sm btn-danger" type="button" @click="onDelete(a)">删除</button>
+          <button
+            class="btn btn-sm btn-danger"
+            type="button"
+            :disabled="a.protected"
+            :title="a.protected ? '受保护账号不可删除' : ''"
+            @click="onDelete(a)"
+          >
+            删除
+          </button>
         </li>
       </ul>
     </div>
@@ -103,6 +118,8 @@ interface Acc {
   role: 'admin' | 'user'
   created: number
   disabled: boolean
+  /** 受保护账号：不可删除、不可停用、不可降级 */
+  protected?: boolean
 }
 
 const auth = useAuthStore()
@@ -388,6 +405,17 @@ onMounted(load)
 .acc-off {
   font-size: 11.5px;
   color: var(--bad);
+}
+
+/* 受保护账号标记：低调的黄铜小标签，与管理员角色色一致 */
+.acc-guard {
+  padding: 1px 6px;
+  font-size: 10.5px;
+  line-height: 15px;
+  color: var(--brass-strong);
+  background: rgba(138, 106, 52, 0.08);
+  border: 1px solid rgba(138, 106, 52, 0.24);
+  border-radius: 3px;
 }
 
 /* ---------- 空状态 ---------- */

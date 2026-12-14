@@ -1,14 +1,12 @@
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "date": "2026-12-14",
   "url": "https://github.com/Peaces-a/pkm-unsc/releases/latest",
-  "download": "https://github.com/Peaces-a/pkm-unsc/releases/download/v1.1.0/PKMUN-Setup-1.1.0.exe",
+  "download": "https://github.com/Peaces-a/pkm-unsc/releases/download/v1.1.1/PKMUN-Setup-1.1.1.exe",
   "notes": [
-    "同步消息结构校验：只放行白名单内的 6 种消息，拒绝畸形数据",
-    "会话安全：账号被禁用或凭证轮换后，旧登录立即失效",
-    "登录限流：短时间内多次失败会返回重试等待时间",
-    "存档恢复：主镜像损坏时自动回退到备用镜像",
-    "修复会议纪要与话术库的网络同步范围（仅本机）"
+    "账号管理：受保护账号 Peace 不可删除、停用或降级",
+    "账号管理：列表显示「受保护」标记，相关按钮置灰",
+    "新增 10 条账号保护回归测试"
   ],
   "size": "142 MB"
 }

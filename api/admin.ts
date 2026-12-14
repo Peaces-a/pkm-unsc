@@ -141,7 +141,18 @@ export default async function handler(req, res) {
   const authName = payload.u
 
   try {
-    const authKey = 'user:' + authName
+    /*
+   * 受保护的账号：任何管理员都不能删除、禁用或降级。
+   *
+   * 用途是留一个「兜底管理员」—— 万一别的管理员误操作把自己或彼此
+   * 删掉/禁用，至少还有一个账号能进后台收拾。
+   *
+   * 名单写死在代码里而不是存 Redis：存 Redis 的话，
+   * 能改 Redis 的人也能把名单删掉，保护就形同虚设。
+   */
+  const PROTECTED = new Set(['Peace'])
+
+  const authKey = 'user:' + authName
     const authValue = await redisCall('GET', authKey)
     const current = authValue ? JSON.parse(authValue) : null
     if (!current || current.disabled || current.session !== payload.session) {
@@ -162,7 +173,14 @@ export default async function handler(req, res) {
         names.map(async (n) => {
           const a = await getAccount(n)
           if (!a) return null
-          return { username: n, role: a.role, created: a.created, disabled: !!a.disabled }
+          return {
+            username: n,
+            role: a.role,
+            created: a.created,
+            disabled: !!a.disabled,
+            /* 前端据此禁用删除/停用按钮并显示锁标记 */
+            protected: PROTECTED.has(n),
+          }
         })
       )
       return json(res, 200, { accounts: list.filter(Boolean) })
@@ -178,6 +196,9 @@ export default async function handler(req, res) {
         return json(res, 400, { error: '密码至少 6 位且最多 72 字节' })
       }
       if (role !== 'admin' && role !== 'user') return json(res, 400, { error: '账号角色无效' })
+      if (PROTECTED.has(name) && role !== 'admin') {
+        return json(res, 403, { error: `${name} 是受保护的账号，不能降为普通用户` })
+      }
       if (name === authName && role !== 'admin') return json(res, 400, { error: '不能取消自己的管理员角色' })
       const rawAccount = await redisCall('GET', 'user:' + name)
       const existing = rawAccount ? JSON.parse(rawAccount) : null
@@ -191,6 +212,9 @@ export default async function handler(req, res) {
     if (req.method === 'DELETE') {
       const name = typeof req.query?.username === 'string' ? req.query.username.trim() : ''
       if (!name) return json(res, 400, { error: '缺少用户名' })
+      if (PROTECTED.has(name)) {
+        return json(res, 403, { error: `${name} 是受保护的账号，不能删除` })
+      }
       if (name === authName) return json(res, 400, { error: '不能删除当前登录的账号' })
       const rawAccount = await redisCall('GET', 'user:' + name)
       return await update(name, rawAccount, null, { ok: true })
@@ -200,6 +224,9 @@ export default async function handler(req, res) {
       const { username, disabled } = req.body ?? {}
       const name = typeof username === 'string' ? username.trim() : ''
       if (!name || typeof disabled !== 'boolean') return json(res, 400, { error: '缺少用户名或账号状态无效' })
+      if (PROTECTED.has(name) && disabled) {
+        return json(res, 403, { error: `${name} 是受保护的账号，不能停用` })
+      }
       if (name === authName && disabled) return json(res, 400, { error: '不能禁用当前登录的账号' })
       const rawAccount = await redisCall('GET', 'user:' + name)
       if (!rawAccount) return json(res, 404, { error: '账号不存在' })
