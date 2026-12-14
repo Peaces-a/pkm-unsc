@@ -3,7 +3,7 @@
  * ------------------------------------------------------------
  * 两种运行环境：
  *   1. Electron 客户端 —— 走 preload 暴露的 window.pkm，Token 由主进程用
- *      系统密钥加密后存本地（safeStorage），前端拿不到明文。
+ *      系统密钥加密后存本地（safeStorage），管理页的令牌仅在渲染进程内存保留。
  *   2. 浏览器（Vercel 网页版）—— 走 localStorage，仅作体验一致性。
  *
  * 断网策略：Token 有效期 10 小时，期间断网也能继续用；
@@ -47,6 +47,7 @@ const LS_USER = 'pkm-auth-user'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<AuthUser | null>(null)
+  let desktopToken = ''
   const checking = ref(true)
   /** 网络不可用（断网时仍放行，只是提示一下） */
   const offline = ref(false)
@@ -56,9 +57,10 @@ export const useAuthStore = defineStore('auth', () => {
 
   /** 本地缓存的 Token 是否仍在有效期内（断网时用它判断） */
   function localTokenValid(): boolean {
+    if (isElectron()) return !!desktopToken && (user.value?.exp ?? 0) > Date.now()
     try {
       const raw = localStorage.getItem(LS_USER)
-      if (!raw) return false
+      if (!raw || !localStorage.getItem(LS_TOKEN)) return false
       const u = JSON.parse(raw) as AuthUser
       return typeof u.exp === 'number' && u.exp > Date.now()
     } catch {
@@ -87,52 +89,49 @@ export const useAuthStore = defineStore('auth', () => {
   /** 启动时检查登录状态 */
   async function check(): Promise<void> {
     checking.value = true
+    offline.value = false
     try {
       if (isElectron()) {
-        // Electron：主进程持有加密 Token，并会向云端复核
+        // 清理旧版留在渲染进程磁盘缓存中的令牌。
+        clearLocal()
         const r = await window.pkm!.checkAuth()
         user.value = r.valid ? (r.user ?? null) : null
-        if (!r.valid) {
-          clearLocal()
-          return
-        }
-        // 冷启动后把 token 同步给渲染进程，供管理页等接口使用
-        if (r.user && r.token) saveLocal(r.user, r.token)
+        desktopToken = r.valid ? (r.token ?? '') : ''
         return
       }
 
-      // 浏览器：有本地 Token 就先信它（10 小时内有效）
-      const raw = localStorage.getItem(LS_USER)
-      if (!raw) {
-        user.value = null
-        return
-      }
-      const u = JSON.parse(raw) as AuthUser
-      if (typeof u.exp !== 'number' || u.exp <= Date.now()) {
+      if (!localTokenValid()) {
         clearLocal()
         user.value = null
         return
       }
-      user.value = u
-
-      // 有网时异步复核一次，失败不踢人（断网友好）
-      const token = localStorage.getItem(LS_TOKEN)
-      if (token) {
-        try {
-          const res = await fetch(apiUrl('/api/verify'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token }),
-          })
-          if (res.status === 401) {
-            // 明确被拒（账号被禁用/删除）才下线
-            clearLocal()
-            user.value = null
+      user.value = JSON.parse(localStorage.getItem(LS_USER)!) as AuthUser
+      const token = localStorage.getItem(LS_TOKEN)!
+      try {
+        const res = await fetch(apiUrl('/api/verify'), {
+          method: 'POST',
+          signal: AbortSignal.timeout(8000),
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token }),
+        })
+        if (res.status === 401) {
+          clearLocal()
+          user.value = null
+        } else if (res.ok) {
+          const verified = await res.json()
+          if (verified.valid && (verified.role === 'admin' || verified.role === 'user')) {
+            const next = { username: verified.username, role: verified.role, exp: verified.exp }
+            user.value = next
+            saveLocal(next, token)
           }
-        } catch {
-          offline.value = true
-        }
+        } else offline.value = true
+      } catch {
+        offline.value = true
       }
+    } catch {
+      user.value = null
+      desktopToken = ''
+      clearLocal()
     } finally {
       checking.value = false
     }
@@ -146,17 +145,13 @@ export const useAuthStore = defineStore('auth', () => {
         if (!r.ok) return { ok: false, error: r.error ?? '登录失败' }
         const u = r.user ?? null
         user.value = u
-        /*
-         * 账号管理页用 localStorage 里的 token 调 /api/admin。
-         * 主进程虽然把 token 加密存在本地，但那对渲染进程不可见 ——
-         * 不写这一份，管理页拿到的就是空串，一进去就 401「登录已过期」。
-         */
-        if (u && r.token) saveLocal(u, r.token)
+        desktopToken = r.token ?? ''
         return { ok: true }
       }
 
       const res = await fetch(apiUrl('/api/login'), {
         method: 'POST',
+        signal: AbortSignal.timeout(8000),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password }),
       })
@@ -174,6 +169,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   /** 退出登录 */
   async function logout(): Promise<void> {
+    desktopToken = ''
     if (isElectron()) await window.pkm!.logout().catch(() => {})
     clearLocal()
     user.value = null
@@ -181,6 +177,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   /** 取 Token（管理后台请求要带） */
   function token(): string {
+    if (isElectron()) return desktopToken
     try {
       return localStorage.getItem(LS_TOKEN) ?? ''
     } catch {

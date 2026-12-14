@@ -1,5 +1,5 @@
 /* /api/admin — 完全自包含 */
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import Redis from 'ioredis'
 
@@ -17,15 +17,11 @@ function secret() {
   return s
 }
 
-function signToken(payload) {
-  const body = Buffer.from(JSON.stringify(payload)).toString('base64url')
-  const sig = createHmac('sha256', secret()).update(body).digest('base64url')
-  return body + '.' + sig
-}
-
 function verifyToken(token) {
   try {
-    const parts = String(token).split('.')
+    if (typeof token !== 'string' || token.length > 2048) return null
+    const parts = token.split('.')
+    if (parts.length !== 2) return null
     const body = parts[0]
     const sig = parts[1]
     if (!body || !sig) return null
@@ -34,8 +30,8 @@ function verifyToken(token) {
     const b = Buffer.from(expect)
     if (a.length !== b.length || !timingSafeEqual(a, b)) return null
     const payload = JSON.parse(Buffer.from(body, 'base64url').toString())
-    if (!payload || !payload.u || typeof payload.exp !== 'number') return null
-    if (payload.exp < Date.now()) return null
+    if (typeof payload?.u !== 'string' || !payload.u || !Number.isFinite(payload.exp)) return null
+    if (payload.exp <= Date.now()) return null
     return payload
   } catch {
     return null
@@ -43,55 +39,57 @@ function verifyToken(token) {
 }
 
 function json(res, status, data) {
-  res.writeHead(status, { ...CORS, 'Content-Type': 'application/json; charset=utf-8' })
+  res.writeHead(status, { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
   res.end(JSON.stringify(data))
 }
 
 function redisUrl() {
   const url = process.env.REDIS_URL
-  if (!url) {
-    const present = Object.keys(process.env).filter((k) => /REDIS|KV_|UPSTASH/i.test(k)).sort()
-    throw new Error('REDIS_URL 未配置。当前相关变量: ' + (present.length ? present.join(', ') : '无'))
-  }
+  if (!url) throw new Error('REDIS_URL 未配置')
   return url
 }
 
 let client = null
+let connecting = null
 
 function connect() {
   return new Promise((resolve, reject) => {
     const c = new Redis(redisUrl(), {
-      connectTimeout: 6000,
+      connectTimeout: 4500,
+      commandTimeout: 2500,
       maxRetriesPerRequest: 1,
       retryStrategy: (times) => (times > 3 ? null : Math.min(times * 200, 1000)),
       keepAlive: 10000,
       enableReadyCheck: true,
     })
     c.on('error', (e) => console.error('[redis]', e.message))
-    const timer = setTimeout(() => reject(new Error('Redis 连接超时（6 秒）')), 6000)
-    c.once('ready', () => {
+    const finish = (err) => {
       clearTimeout(timer)
-      resolve(c)
-    })
-    c.once('error', (e) => {
-      clearTimeout(timer)
-      reject(e)
-    })
+      c.removeListener('ready', ready)
+      c.removeListener('error', finish)
+      if (err) {
+        c.disconnect()
+        reject(err)
+      } else resolve(c)
+    }
+    const ready = () => finish(null)
+    const timer = setTimeout(() => finish(new Error('Redis 连接超时')), 5000)
+    c.once('ready', ready)
+    c.once('error', finish)
   })
 }
 
 async function getClient() {
-  if (client && client.status === 'ready') return client
-  if (client) {
-    try {
-      client.disconnect()
-    } catch {
-      /* 忽略 */
-    }
+  if (client?.status === 'ready') return client
+  if (!connecting) {
+    client?.disconnect()
     client = null
+    connecting = connect().then((connection) => {
+      client = connection
+      return connection
+    }).finally(() => { connecting = null })
   }
-  client = await connect()
-  return client
+  return connecting
 }
 
 async function redisCall(command, ...args) {
@@ -109,18 +107,25 @@ async function getAccount(username) {
   }
 }
 
-async function setAccount(username, account) {
-  await redisCall('SET', 'user:' + username, JSON.stringify(account))
-}
-
-async function deleteAccount(username) {
-  await redisCall('DEL', 'user:' + username)
+async function changeAccount(authKey, authValue, username, previous, next) {
+  return redisCall('EVAL', [
+    "if redis.call('GET', KEYS[1]) ~= ARGV[1] then return -1 end",
+    "if (redis.call('GET', KEYS[2]) or '') ~= ARGV[2] then return 0 end",
+    "if ARGV[3] == '' then redis.call('DEL', KEYS[2])",
+    "else redis.call('SET', KEYS[2], ARGV[3]) end",
+    'return 1',
+  ].join('\n'), 2, authKey, 'user:' + username, authValue, previous ?? '', next ? JSON.stringify(next) : '')
 }
 
 async function listUsernames() {
-  const keys = await redisCall('KEYS', 'user:*')
-  if (!Array.isArray(keys)) return []
-  return keys.map((k) => String(k).replace(/^user:/, '')).sort()
+  const keys = new Set()
+  let cursor = '0'
+  do {
+    const [next, batch] = await redisCall('SCAN', cursor, 'MATCH', 'user:*', 'COUNT', 100)
+    cursor = next
+    for (const key of batch) keys.add(key.slice(5))
+  } while (cursor !== '0')
+  return [...keys].sort()
 }
 
 export default async function handler(req, res) {
@@ -133,11 +138,24 @@ export default async function handler(req, res) {
   const token = raw.startsWith('Bearer ') ? raw.slice(7) : ''
   const payload = verifyToken(token)
   if (!payload) return json(res, 401, { error: '登录已过期，请重新登录' })
-  if (payload.role !== 'admin') return json(res, 403, { error: '仅管理员可访问' })
-
   const authName = payload.u
 
   try {
+    const authKey = 'user:' + authName
+    const authValue = await redisCall('GET', authKey)
+    const current = authValue ? JSON.parse(authValue) : null
+    if (!current || current.disabled || current.session !== payload.session) {
+      return json(res, 401, { error: '登录已过期，请重新登录' })
+    }
+    if (current.role !== 'admin') return json(res, 403, { error: '仅管理员可访问' })
+
+    async function update(name, previous, next, success) {
+      const result = await changeAccount(authKey, authValue, name, previous, next)
+      if (result === -1) return json(res, 401, { error: '登录已过期，请重新登录' })
+      if (result === 0) return json(res, 409, { error: '账号已被其他操作修改，请重试' })
+      return json(res, 200, success)
+    }
+
     if (req.method === 'GET') {
       const names = await listUsernames()
       const list = await Promise.all(
@@ -152,50 +170,48 @@ export default async function handler(req, res) {
 
     if (req.method === 'POST') {
       const { username, password, role } = req.body ?? {}
-      const name = String(username ?? '').trim()
-      if (!name) return json(res, 400, { error: '请输入用户名' })
+      const name = typeof username === 'string' ? username.trim() : ''
       if (!/^[a-zA-Z0-9_-]{2,32}$/.test(name)) {
         return json(res, 400, { error: '用户名只能用字母、数字、下划线、连字符（2-32 位）' })
       }
-      if (String(password ?? '').length < 6) {
-        return json(res, 400, { error: '密码至少 6 位' })
+      if (typeof password !== 'string' || password.length < 6 || Buffer.byteLength(password) > 72) {
+        return json(res, 400, { error: '密码至少 6 位且最多 72 字节' })
       }
-      const r = role === 'admin' ? 'admin' : 'user'
-      const existing = await getAccount(name)
-      const hash = await bcrypt.hash(String(password), 10)
-      await setAccount(name, {
-        hash,
-        role: r,
-        created: existing?.created ?? Date.now(),
-        disabled: false,
-      })
-      return json(res, 200, { ok: true, created: !existing, username: name, role: r })
+      if (role !== 'admin' && role !== 'user') return json(res, 400, { error: '账号角色无效' })
+      if (name === authName && role !== 'admin') return json(res, 400, { error: '不能取消自己的管理员角色' })
+      const rawAccount = await redisCall('GET', 'user:' + name)
+      const existing = rawAccount ? JSON.parse(rawAccount) : null
+      const hash = await bcrypt.hash(password, 10)
+      return await update(name, rawAccount, {
+        hash, role, created: existing?.created ?? Date.now(),
+        disabled: existing?.disabled ?? false, session: randomUUID(),
+      }, { ok: true, created: !existing, username: name, role })
     }
 
     if (req.method === 'DELETE') {
-      const name = String(req.query?.username ?? '').trim()
+      const name = typeof req.query?.username === 'string' ? req.query.username.trim() : ''
       if (!name) return json(res, 400, { error: '缺少用户名' })
       if (name === authName) return json(res, 400, { error: '不能删除当前登录的账号' })
-      await deleteAccount(name)
-      return json(res, 200, { ok: true })
+      const rawAccount = await redisCall('GET', 'user:' + name)
+      return await update(name, rawAccount, null, { ok: true })
     }
 
     if (req.method === 'PATCH') {
       const { username, disabled } = req.body ?? {}
-      const name = String(username ?? '').trim()
-      if (!name) return json(res, 400, { error: '缺少用户名' })
+      const name = typeof username === 'string' ? username.trim() : ''
+      if (!name || typeof disabled !== 'boolean') return json(res, 400, { error: '缺少用户名或账号状态无效' })
       if (name === authName && disabled) return json(res, 400, { error: '不能禁用当前登录的账号' })
-      const acc = await getAccount(name)
-      if (!acc) return json(res, 404, { error: '账号不存在' })
-      acc.disabled = !!disabled
-      await setAccount(name, acc)
-      return json(res, 200, { ok: true, disabled: acc.disabled })
+      const rawAccount = await redisCall('GET', 'user:' + name)
+      if (!rawAccount) return json(res, 404, { error: '账号不存在' })
+      const acc = JSON.parse(rawAccount)
+      if (!!acc.disabled === disabled) return json(res, 200, { ok: true, disabled })
+      return await update(name, rawAccount, { ...acc, disabled, session: randomUUID() }, { ok: true, disabled })
     }
 
     return json(res, 405, { error: '不支持的方法' })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.error('[admin]', msg)
-    return json(res, 500, { error: msg })
+    return json(res, 500, { error: '账号服务暂不可用' })
   }
 }

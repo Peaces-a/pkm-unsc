@@ -12,6 +12,7 @@
  *
  * 脚本会用 bcrypt 哈希密码，然后把账号写进 Redis。
  * ============================================================ */
+import { randomUUID } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -33,8 +34,8 @@ if (!username || !password) {
   console.error('用法: node scripts/init-admin.mjs <用户名> <密码>')
   process.exit(1)
 }
-if (password.length < 6) {
-  console.error('密码至少 6 位')
+if (password.length < 6 || Buffer.byteLength(password) > 72) {
+  console.error('密码至少 6 位且最多 72 字节')
   process.exit(1)
 }
 
@@ -79,6 +80,7 @@ await setAccount(username, {
   role: 'admin',
   created: Date.now(),
   disabled: false,
+  session: randomUUID(),
 })
 
 console.log('✓ 管理员账号已创建: ' + username)

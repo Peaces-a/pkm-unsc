@@ -29,11 +29,13 @@ export function useStateImport(): {
         negativeText: '取消',
         onPositiveClick: async () => {
           const ok = await conference.importJson(text)
-          if (ok) message.success('已导入')
-          else message.error('文件格式错误或无法解析')
+          if (!ok) message.error('文件格式错误或无法解析')
+          else if (conference.saveStatus === 'saved') message.success('已导入')
+          else message.warning('已导入到当前页面，但保存失败，请导出会议备份')
         },
       })
     }
+    reader.onerror = () => message.error('无法读取文件')
     reader.readAsText(file, 'utf-8')
   }
 
@@ -52,9 +54,10 @@ export function useStateImport(): {
     document.body.appendChild(input)
     input.onchange = () => {
       const file = input.files?.[0]
-      document.body.removeChild(input)
+      input.remove()
       if (file) readAndConfirm(file)
     }
+    input.oncancel = () => input.remove()
     input.click()
   }
 

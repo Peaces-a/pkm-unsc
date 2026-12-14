@@ -14,6 +14,7 @@
 export type MeetingMode = 'unsc' | 'general'
 
 const MODE_KEY = 'pkm-meeting-mode'
+let projectedMode: MeetingMode | undefined
 
 /** 模式元信息（开屏页选择卡片用） */
 export interface ModeInfo {
@@ -56,6 +57,7 @@ export function readModeOrNull(): MeetingMode | null {
 }
 
 export function readMode(): MeetingMode {
+  if (projectedMode) return projectedMode
   try {
     const v = localStorage.getItem(MODE_KEY)
     return v === 'general' ? 'general' : 'unsc'
@@ -71,6 +73,10 @@ export function writeMode(mode: MeetingMode): void {
   } catch {
     /* 隐私模式忽略 */
   }
+}
+
+export function clearMode(): void {
+  localStorage.removeItem(MODE_KEY)
 }
 
 /** 是否已选过模式（首次启动需要让用户选） */
@@ -149,6 +155,13 @@ import { ref } from 'vue'
  * 副窗口 watch 它即可在模式变化时重新读取并刷新界面。
  */
 export const modeVersion = ref(0)
+
+/** 主屏接收的模式仅用于当前窗口。 */
+export function applyProjectedMode(mode: MeetingMode): void {
+  if (mode === projectedMode) return
+  projectedMode = mode
+  modeVersion.value++
+}
 
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {

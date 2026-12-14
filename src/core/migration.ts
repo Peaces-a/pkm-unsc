@@ -267,11 +267,16 @@ function normalizeMinute(raw: unknown): Minute | null {
   }
 }
 
-function normalizeScripts(raw: unknown): AppState['scripts'] {
+export function normalizeScripts(raw: unknown): AppState['scripts'] {
   if (!isObject(raw)) return { favorites: [], recent: [], custom: [] }
   const favorites = asArray<unknown>(raw.favorites).filter((v): v is string => typeof v === 'string')
   const recent = asArray<unknown>(raw.recent).filter((v): v is string => typeof v === 'string')
-  const custom = asArray<ScriptItem>(raw.custom)
+  const custom = asArray<unknown>(raw.custom).filter((item): item is ScriptItem =>
+    isObject(item) && typeof item.id === 'string' && typeof item.title === 'string' &&
+    typeof item.category === 'string' &&
+    [item.lines, item.tags, item.variables].every((list) =>
+      Array.isArray(list) && list.every((entry) => typeof entry === 'string'))
+  )
   return { favorites, recent, custom }
 }
 
@@ -372,19 +377,15 @@ export function migrate(raw: unknown): AppState {
 /** 读取旧 localStorage（主存档，失败回退备份） */
 export function readLegacyLocalStorage(): AppState | null {
   if (typeof localStorage === 'undefined') return null
-  try {
-    const main = localStorage.getItem(LEGACY_STORAGE_KEY)
-    if (main) {
-      const parsed = JSON.parse(main)
+  for (const key of [LEGACY_STORAGE_KEY, LEGACY_BACKUP_KEY]) {
+    try {
+      const candidate = localStorage.getItem(key)
+      if (!candidate) continue
+      const parsed = JSON.parse(candidate)
       if (isRecognizableSave(parsed)) return migrate(parsed)
+    } catch {
+      /* 继续尝试下一份镜像 */
     }
-    const backup = localStorage.getItem(LEGACY_BACKUP_KEY)
-    if (backup) {
-      const parsed = JSON.parse(backup)
-      if (isRecognizableSave(parsed)) return migrate(parsed)
-    }
-  } catch {
-    /* ignore corrupted storage */
   }
   return null
 }

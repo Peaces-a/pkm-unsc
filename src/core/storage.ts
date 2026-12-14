@@ -35,20 +35,23 @@ function getDb(): PkmDatabase | null {
 }
 
 /** 写 localStorage 兼容镜像（旧版可继续读取 `pkm-unsc-v41`）；同步、可用于 pagehide */
-function writeLegacyMirror(state: AppState): void {
-  if (typeof localStorage === 'undefined') return
+function writeLegacyMirror(serialized: string): boolean {
   try {
-    const serialized = JSON.stringify(state)
     localStorage.setItem(LEGACY_STORAGE_KEY, serialized)
+  } catch {
+    return false
+  }
+  try {
     localStorage.setItem(LEGACY_BACKUP_KEY, serialized)
   } catch {
-    /* quota exceeded — ignore */
+    /* 主镜像已写入 */
   }
+  return true
 }
 
 /** 仅同步落 localStorage（用于页面隐藏 / 关闭时的兜底保存） */
 export function persistLocalMirror(state: AppState): void {
-  writeLegacyMirror(state)
+  writeLegacyMirror(JSON.stringify({ ...state, _savedAt: new Date().toISOString() }))
 }
 
 /**
@@ -56,7 +59,7 @@ export function persistLocalMirror(state: AppState): void {
  * 生产静态部署下该接口不存在，静默失败并回退到 IndexedDB / localStorage。
  */
 export async function saveStateToDisk(state: AppState): Promise<boolean> {
-  if (typeof fetch === 'undefined') return false
+  if (!import.meta.env.DEV || typeof fetch === 'undefined') return false
   try {
     const res = await fetch('/api/save', {
       method: 'POST',
@@ -69,50 +72,39 @@ export async function saveStateToDisk(state: AppState): Promise<boolean> {
   }
 }
 
-export async function loadState(): Promise<AppState> {
-  // 1) Dexie 主存
+export async function loadState(promoteMirror = true): Promise<AppState> {
+  const mirror = readLegacyLocalStorage()
+  const mirrorTime = mirror?._savedAt ? Date.parse(mirror._savedAt) : NaN
   const database = getDb()
   if (database) {
     try {
       const row = await database.state.get('app')
-      if (row && isRecognizableSave(row.value)) return migrate(row.value)
+      if (row && isRecognizableSave(row.value) && !(mirrorTime > row.updatedAt)) {
+        return migrate(row.value)
+      }
     } catch {
-      /* fall through */
+      /* 尝试本地镜像 */
     }
   }
-  // 2) 旧 localStorage 迁移
-  const legacy = readLegacyLocalStorage()
-  if (legacy) {
-    await saveState(legacy)
-    return legacy
+  if (mirror) {
+    if (promoteMirror) await saveState(mirror)
+    return mirror
   }
-  // 3) 全新
   return createEmptyState()
 }
 
-export async function saveState(state: AppState): Promise<void> {
-  writeLegacyMirror(state)
+export async function saveState(state: AppState): Promise<boolean> {
+  const updatedAt = Date.now()
+  // 使用同一序列化快照，避免 IndexedDB 尝试克隆 Vue 响应式代理。
+  const serialized = JSON.stringify({ ...state, _savedAt: new Date(updatedAt).toISOString() })
+  const mirrorSaved = writeLegacyMirror(serialized)
   const database = getDb()
-  if (!database) return
+  if (!database) return mirrorSaved
   try {
-    await database.state.put({ key: 'app', value: state, updatedAt: Date.now() })
+    await database.state.put({ key: 'app', value: JSON.parse(serialized), updatedAt })
+    return true
   } catch {
-    /* IndexedDB unavailable — localStorage mirror already written */
-  }
-}
-
-export async function clearState(): Promise<void> {
-  const database = getDb()
-  if (database) {
-    try {
-      await database.state.delete('app')
-    } catch {
-      /* ignore */
-    }
-  }
-  if (typeof localStorage !== 'undefined') {
-    localStorage.removeItem(LEGACY_STORAGE_KEY)
-    localStorage.removeItem(LEGACY_BACKUP_KEY)
+    return mirrorSaved
   }
 }
 

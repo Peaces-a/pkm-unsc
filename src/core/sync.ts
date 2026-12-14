@@ -5,6 +5,8 @@
  * Transport 接口已抽象，后续可替换为 WebSocket / Yjs
  * ============================================================ */
 import type { AppState, DraftStatus, SyncMessage, TimerState } from './types'
+import { isValidSyncMessage } from './sync-validation'
+export { isValidSyncMessage } from './sync-validation'
 
 export const SYNC_CHANNEL = 'pkm-unsc-sync'
 export const CLIENT_ID = Math.random().toString(36).slice(2, 10)
@@ -53,6 +55,16 @@ function createBroadcastTransport(name = SYNC_CHANNEL): Transport | null {
 function createHttpTransport(): Transport {
   const cbs = new Set<(msg: SyncMessage) => void>()
   const es = new EventSource('/api/sync')
+  const queued: SyncMessage[] = []
+  let opened = false
+  es.onopen = () => {
+    queued.splice(0).forEach(post)
+    if (opened && /^#\/(main|main-screen)\b/.test(location.hash)) {
+      sendCommand('request-state')
+      sendCommand('request-enter')
+    }
+    opened = true
+  }
   es.onmessage = (e: MessageEvent) => {
     try {
       const msg = JSON.parse(e.data) as SyncMessage
@@ -62,18 +74,25 @@ function createHttpTransport(): Transport {
       /* ignore malformed frame */
     }
   }
+  function post(msg: SyncMessage): void {
+    if (es.readyState !== EventSource.OPEN) {
+      if (queued.length < 100) queued.push(msg)
+      return
+    }
+    void fetch('/api/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(msg),
+    }).catch(() => {})
+  }
   return {
-    post(msg) {
-      void fetch('/api/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(msg),
-      }).catch(() => {})
-    },
+    post,
     subscribe(cb) {
       cbs.add(cb)
     },
     close() {
+      queued.length = 0
+      es.onopen = null
       try {
         es.close()
       } catch {
@@ -87,7 +106,7 @@ function createHttpTransport(): Transport {
 async function pickTransport(): Promise<Transport | null> {
   try {
     const res = await fetch('/api/sync', { method: 'HEAD' })
-    if (res.ok) return createHttpTransport()
+    if (res.ok && res.headers.get('X-PKMUN-Sync') === '1') return createHttpTransport()
   } catch {
     /* server not reachable — fall back */
   }
@@ -96,6 +115,7 @@ async function pickTransport(): Promise<Transport | null> {
 
 let transport: Transport | null = null
 let started = false
+let generation = 0
 const pendingPosts: SyncMessage[] = []
 
 const handlers: {
@@ -107,60 +127,6 @@ const handlers: {
   onCommand?: (payload: { action: string; args?: unknown }) => void
   onView?: (view: string) => void
 } = {}
-
-/** 消息类型白名单：只放行确实定义过的 6 种 */
-const MESSAGE_TYPES = new Set<string>([
-  'state:full',
-  'state:patch',
-  'timer:update',
-  'announce:result',
-  'command',
-  'view:change',
-])
-
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  !!v && typeof v === 'object' && !Array.isArray(v)
-
-/**
- * 同步消息的运行时校验。
- *
- * 通道收到的是外部数据：同一源下的任意页面、或局域网内任何能 POST /api/sync 的设备
- * 都能往这里塞消息。原先 dispatch 直接把 payload 当 SyncMessage 用，
- * 一条 {"type":"state:full","payload":{}} 就能让所有窗口的白屏
- * （state.value 变成 {} 后 drafts/countries 读取即抛错）。
- * 本地存档路径有 isRecognizableSave + migrate 双重防护，网络路径不该没有。
- */
-export function isValidSyncMessage(msg: unknown): msg is SyncMessage {
-  if (!isPlainObject(msg)) return false
-  if (typeof msg.type !== 'string' || !MESSAGE_TYPES.has(msg.type)) return false
-  if (typeof msg.sender !== 'string') return false
-  if (typeof msg.ts !== 'number' || !Number.isFinite(msg.ts)) return false
-  const p = msg.payload
-  switch (msg.type) {
-    case 'state:full':
-    case 'state:patch':
-      return isPlainObject(p)
-    case 'timer:update':
-      return (
-        isPlainObject(p) &&
-        typeof p.key === 'string' &&
-        Number.isFinite(p.total) &&
-        Number.isFinite(p.rem)
-      )
-    case 'announce:result':
-      return (
-        isPlainObject(p) &&
-        typeof p.name === 'string' &&
-        (p.status === 'pass' || p.status === 'fail' || p.status === 'veto')
-      )
-    case 'command':
-      return isPlainObject(p) && typeof p.action === 'string'
-    case 'view:change':
-      return isPlainObject(p) && typeof p.view === 'string'
-    default:
-      return false
-  }
-}
 
 function dispatch(msg: SyncMessage): void {
   if (!isValidSyncMessage(msg)) return
@@ -197,14 +163,21 @@ function attach(t: Transport): void {
 export function startSync(): void {
   if (started) return
   started = true
+  const attempt = ++generation
   void pickTransport().then((t) => {
-    if (t) attach(t)
+    if (attempt !== generation) t?.close()
+    else if (t) attach(t)
   })
 }
 
 export function stopSync(): void {
+  generation++
   transport?.close()
   transport = null
+  pendingPosts.length = 0
+  pendingState = null
+  if (stateTimer) clearTimeout(stateTimer)
+  stateTimer = null
   started = false
 }
 

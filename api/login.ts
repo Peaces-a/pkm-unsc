@@ -1,5 +1,5 @@
 /* POST /api/login — 完全自包含（Vercel 不打包本地 import） */
-import { createHmac } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import Redis from 'ioredis'
 
@@ -23,56 +23,58 @@ function signToken(payload) {
   return body + '.' + sig
 }
 
-function json(res, status, data) {
-  res.writeHead(status, { ...CORS, 'Content-Type': 'application/json; charset=utf-8' })
+function json(res, status, data, headers = {}) {
+  res.writeHead(status, { ...CORS, ...headers, 'Access-Control-Expose-Headers': 'Retry-After', 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
   res.end(JSON.stringify(data))
 }
 
 function redisUrl() {
   const url = process.env.REDIS_URL
-  if (!url) {
-    const present = Object.keys(process.env).filter((k) => /REDIS|KV_|UPSTASH/i.test(k)).sort()
-    throw new Error('REDIS_URL 未配置。当前相关变量: ' + (present.length ? present.join(', ') : '无'))
-  }
+  if (!url) throw new Error('REDIS_URL 未配置')
   return url
 }
 
 let client = null
+let connecting = null
 
 function connect() {
   return new Promise((resolve, reject) => {
     const c = new Redis(redisUrl(), {
-      connectTimeout: 6000,
+      connectTimeout: 4500,
+      commandTimeout: 2500,
       maxRetriesPerRequest: 1,
       retryStrategy: (times) => (times > 3 ? null : Math.min(times * 200, 1000)),
       keepAlive: 10000,
       enableReadyCheck: true,
     })
     c.on('error', (e) => console.error('[redis]', e.message))
-    const timer = setTimeout(() => reject(new Error('Redis 连接超时（6 秒）')), 6000)
-    c.once('ready', () => {
+    const finish = (err) => {
       clearTimeout(timer)
-      resolve(c)
-    })
-    c.once('error', (e) => {
-      clearTimeout(timer)
-      reject(e)
-    })
+      c.removeListener('ready', ready)
+      c.removeListener('error', finish)
+      if (err) {
+        c.disconnect()
+        reject(err)
+      } else resolve(c)
+    }
+    const ready = () => finish(null)
+    const timer = setTimeout(() => finish(new Error('Redis 连接超时')), 5000)
+    c.once('ready', ready)
+    c.once('error', finish)
   })
 }
 
 async function getClient() {
-  if (client && client.status === 'ready') return client
-  if (client) {
-    try {
-      client.disconnect()
-    } catch {
-      /* 忽略 */
-    }
+  if (client?.status === 'ready') return client
+  if (!connecting) {
+    client?.disconnect()
     client = null
+    connecting = connect().then((connection) => {
+      client = connection
+      return connection
+    }).finally(() => { connecting = null })
   }
-  client = await connect()
-  return client
+  return connecting
 }
 
 async function redisCall(command, ...args) {
@@ -98,21 +100,33 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return json(res, 405, { error: '仅支持 POST' })
 
   const { username, password } = req.body ?? {}
-  if (!username || !password) return json(res, 400, { error: '请输入账号和密码' })
+  if (typeof username !== 'string' || !username || Buffer.byteLength(username) > 128 ||
+      typeof password !== 'string' || !password || Buffer.byteLength(password) > 72) {
+    return json(res, 400, { error: '请输入有效的账号和密码（密码最多 72 字节）' })
+  }
 
   try {
-    const acc = await getAccount(String(username))
+    const acc = await getAccount(username)
     if (!acc || acc.disabled) return json(res, 401, { error: '账号或密码错误' })
 
-    const ok = await bcrypt.compare(String(password), acc.hash)
+    const key = 'login-attempts:' + createHash('sha256').update(username).digest('hex')
+    const [attempts, ttl] = await redisCall('EVAL', [
+      "local n = redis.call('INCR', KEYS[1])",
+      "if n == 1 then redis.call('EXPIRE', KEYS[1], 60) end",
+      "return {n, redis.call('TTL', KEYS[1])}",
+    ].join('\n'), 1, key)
+    if (attempts > 10) {
+      return json(res, 429, { error: '登录尝试过多，请稍后重试' }, { 'Retry-After': String(Math.max(1, ttl)) })
+    }
+    const ok = await bcrypt.compare(password, acc.hash)
     if (!ok) return json(res, 401, { error: '账号或密码错误' })
 
     const exp = Date.now() + TOKEN_TTL_MS
-    const token = signToken({ u: String(username), exp, role: acc.role })
+    const token = signToken({ u: username, exp, role: acc.role, session: acc.session })
     return json(res, 200, { token, exp, role: acc.role, username })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.error('[login]', msg)
-    return json(res, 500, { error: msg })
+    return json(res, 500, { error: '登录服务暂不可用' })
   }
 }

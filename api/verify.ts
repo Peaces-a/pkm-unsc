@@ -1,6 +1,5 @@
 /* POST /api/verify — 完全自包含 */
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import bcrypt from 'bcryptjs'
 import Redis from 'ioredis'
 
 const TOKEN_TTL_MS = 10 * 60 * 60 * 1000
@@ -17,15 +16,11 @@ function secret() {
   return s
 }
 
-function signToken(payload) {
-  const body = Buffer.from(JSON.stringify(payload)).toString('base64url')
-  const sig = createHmac('sha256', secret()).update(body).digest('base64url')
-  return body + '.' + sig
-}
-
 function verifyToken(token) {
   try {
-    const parts = String(token).split('.')
+    if (typeof token !== 'string' || token.length > 2048) return null
+    const parts = token.split('.')
+    if (parts.length !== 2) return null
     const body = parts[0]
     const sig = parts[1]
     if (!body || !sig) return null
@@ -34,8 +29,8 @@ function verifyToken(token) {
     const b = Buffer.from(expect)
     if (a.length !== b.length || !timingSafeEqual(a, b)) return null
     const payload = JSON.parse(Buffer.from(body, 'base64url').toString())
-    if (!payload || !payload.u || typeof payload.exp !== 'number') return null
-    if (payload.exp < Date.now()) return null
+    if (typeof payload?.u !== 'string' || !payload.u || !Number.isFinite(payload.exp)) return null
+    if (payload.exp <= Date.now()) return null
     return payload
   } catch {
     return null
@@ -43,55 +38,57 @@ function verifyToken(token) {
 }
 
 function json(res, status, data) {
-  res.writeHead(status, { ...CORS, 'Content-Type': 'application/json; charset=utf-8' })
+  res.writeHead(status, { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
   res.end(JSON.stringify(data))
 }
 
 function redisUrl() {
   const url = process.env.REDIS_URL
-  if (!url) {
-    const present = Object.keys(process.env).filter((k) => /REDIS|KV_|UPSTASH/i.test(k)).sort()
-    throw new Error('REDIS_URL 未配置。当前相关变量: ' + (present.length ? present.join(', ') : '无'))
-  }
+  if (!url) throw new Error('REDIS_URL 未配置')
   return url
 }
 
 let client = null
+let connecting = null
 
 function connect() {
   return new Promise((resolve, reject) => {
     const c = new Redis(redisUrl(), {
-      connectTimeout: 6000,
+      connectTimeout: 4500,
+      commandTimeout: 2500,
       maxRetriesPerRequest: 1,
       retryStrategy: (times) => (times > 3 ? null : Math.min(times * 200, 1000)),
       keepAlive: 10000,
       enableReadyCheck: true,
     })
     c.on('error', (e) => console.error('[redis]', e.message))
-    const timer = setTimeout(() => reject(new Error('Redis 连接超时（6 秒）')), 6000)
-    c.once('ready', () => {
+    const finish = (err) => {
       clearTimeout(timer)
-      resolve(c)
-    })
-    c.once('error', (e) => {
-      clearTimeout(timer)
-      reject(e)
-    })
+      c.removeListener('ready', ready)
+      c.removeListener('error', finish)
+      if (err) {
+        c.disconnect()
+        reject(err)
+      } else resolve(c)
+    }
+    const ready = () => finish(null)
+    const timer = setTimeout(() => finish(new Error('Redis 连接超时')), 5000)
+    c.once('ready', ready)
+    c.once('error', finish)
   })
 }
 
 async function getClient() {
-  if (client && client.status === 'ready') return client
-  if (client) {
-    try {
-      client.disconnect()
-    } catch {
-      /* 忽略 */
-    }
+  if (client?.status === 'ready') return client
+  if (!connecting) {
+    client?.disconnect()
     client = null
+    connecting = connect().then((connection) => {
+      client = connection
+      return connection
+    }).finally(() => { connecting = null })
   }
-  client = await connect()
-  return client
+  return connecting
 }
 
 async function redisCall(command, ...args) {
@@ -109,20 +106,6 @@ async function getAccount(username) {
   }
 }
 
-async function setAccount(username, account) {
-  await redisCall('SET', 'user:' + username, JSON.stringify(account))
-}
-
-async function deleteAccount(username) {
-  await redisCall('DEL', 'user:' + username)
-}
-
-async function listUsernames() {
-  const keys = await redisCall('KEYS', 'user:*')
-  if (!Array.isArray(keys)) return []
-  return keys.map((k) => String(k).replace(/^user:/, '')).sort()
-}
-
 export default async function handler(req, res) {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, CORS)
@@ -131,14 +114,15 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return json(res, 405, { error: '仅支持 POST' })
 
   const { token } = req.body ?? {}
-  const payload = token ? verifyToken(String(token)) : null
+  const payload = verifyToken(token)
   if (!payload) return json(res, 401, { valid: false })
 
   try {
     const acc = await getAccount(payload.u)
-    if (!acc || acc.disabled) return json(res, 401, { valid: false })
+    if (!acc || acc.disabled || acc.session !== payload.session) return json(res, 401, { valid: false })
     return json(res, 200, { valid: true, username: payload.u, role: acc.role, exp: payload.exp })
-  } catch {
-    return json(res, 200, { valid: true, username: payload.u, role: payload.role, exp: payload.exp })
+  } catch (err) {
+    console.error('[verify]', err instanceof Error ? err.message : String(err))
+    return json(res, 503, { error: '登录服务暂不可用' })
   }
 }

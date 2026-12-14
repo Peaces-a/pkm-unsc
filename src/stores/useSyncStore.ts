@@ -1,9 +1,12 @@
 /* ============================================================
  * 主副屏同步状态：连接指示、命令路由、视图焦点
  * ============================================================ */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { sendCommand, sendView, syncHandlers } from '../core/sync'
+import { applyProjectedMode, readMode } from '../core/mode'
+import { isAuxWindow } from '../core/windowRole'
+import { useDraftStore } from './useDraftStore'
 import type { DraftStatus } from '../core/types'
 import { useConferenceStore } from './useConferenceStore'
 
@@ -14,6 +17,7 @@ export interface MainCommand {
 
 export const useSyncStore = defineStore('sync', () => {
   const conference = useConferenceStore()
+  const drafts = useDraftStore()
 
   const supported = typeof BroadcastChannel !== 'undefined'
   const lastRemoteAt = ref(0)
@@ -47,10 +51,23 @@ export const useSyncStore = defineStore('sync', () => {
    * 否则副窗口会用自己默认的 focusedView 覆盖主屏的页面焦点，
    * 导致主屏取不到当前轮次、既不显示「当前发言 / 下一位」也不播报发言动画。
    */
-  function isAuxWindow(): boolean {
-    if (typeof window === 'undefined') return false
-    const hash = window.location.hash.replace(/^#/, '')
-    return /^\/(main|main-screen|scripts|game|thanks)\b/.test(hash)
+  function sendProjectionSettings(): void {
+    if (isAuxWindow()) return
+    sendCommand('projection-settings', { mode: readMode(), boardStage: drafts.boardStage, p5Preview: drafts.p5Preview })
+  }
+
+  watch(() => [drafts.boardStage, drafts.p5Preview], sendProjectionSettings)
+
+  function applyProjectionSettings(args: unknown): void {
+    if (typeof window === 'undefined' || !/^#\/(main|main-screen)\b/.test(location.hash)) return
+    if (!args || typeof args !== 'object') return
+    const { mode, boardStage, p5Preview } = args as Record<string, unknown>
+    if (mode === 'unsc' || mode === 'general') applyProjectedMode(mode)
+    if (boardStage === null || boardStage === 'p5' || boardStage === 'vote') drafts.boardStage = boardStage
+    if (p5Preview === null) drafts.p5Preview = null
+    else if (Array.isArray(p5Preview) && p5Preview.every((name) => typeof name === 'string')) {
+      drafts.p5Preview = [...p5Preview]
+    }
   }
 
   syncHandlers.onCommand = (payload) => {
@@ -59,11 +76,16 @@ export const useSyncStore = defineStore('sync', () => {
       conference.sendStateNow()
       // 主屏（重新）打开时可能错过 view:change，这里补一次当前页面，保证焦点轮次正确
       sendView(focusedView.value)
+      sendProjectionSettings()
       return
     }
     if (payload.action === 'request-enter') {
       // 主屏询问：控制台若已放行则同步开屏状态
-      if (mainEntered.value) sendCommand('system-enter')
+      if (!isAuxWindow() && mainEntered.value) sendCommand('system-enter')
+      return
+    }
+    if (payload.action === 'projection-settings') {
+      applyProjectionSettings(payload.args)
       return
     }
     if (payload.action === 'system-enter') {
@@ -114,6 +136,7 @@ export const useSyncStore = defineStore('sync', () => {
   /** 控制台放行主屏进入：本地标记并广播，主屏据此结束开屏动画 */
   function allowMainEnter(): void {
     mainEntered.value = true
+    sendProjectionSettings()
     sendCommand('system-enter')
   }
 

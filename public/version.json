@@ -1,13 +1,14 @@
 {
-  "version": "1.0.1",
-  "date": "2026-12-13",
+  "version": "1.1.0",
+  "date": "2026-12-14",
   "url": "https://github.com/Peaces-a/pkm-unsc/releases/latest",
-  "download": "https://github.com/Peaces-a/pkm-unsc/releases/download/v1.0.1/PKMUN-Setup-1.0.1.exe",
+  "download": "https://github.com/Peaces-a/pkm-unsc/releases/download/v1.1.0/PKMUN-Setup-1.1.0.exe",
   "notes": [
-    "修复席位卡片国旗不显示",
-    "主屏改为默认窗口化（1280×800）",
-    "修复登录后「账号管理」提示登录已过期",
-    "修复部分机器启动灰屏"
+    "同步消息结构校验：只放行白名单内的 6 种消息，拒绝畸形数据",
+    "会话安全：账号被禁用或凭证轮换后，旧登录立即失效",
+    "登录限流：短时间内多次失败会返回重试等待时间",
+    "存档恢复：主镜像损坏时自动回退到备用镜像",
+    "修复会议纪要与话术库的网络同步范围（仅本机）"
   ],
   "size": "141 MB"
 }

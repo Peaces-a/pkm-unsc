@@ -67,10 +67,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useDialog, useMessage } from 'naive-ui'
+import { useStateImport } from '@/composables/useStateImport'
 import { useConferenceStore } from '@/stores/useConferenceStore'
 import { fmtTs } from '@/core/utils'
 
 const conference = useConferenceStore()
+const { importFromEvent: onFile } = useStateImport()
 const message = useMessage()
 const dialog = useDialog()
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -92,6 +94,8 @@ const lastBackupText = computed(() => {
 
 const saveStatusText = computed(() => {
   switch (conference.saveStatus) {
+    case 'error':
+      return '保存失败'
     case 'saving':
       return '正在保存'
     case 'saved':
@@ -107,31 +111,8 @@ function onBackup(): void {
 }
 
 async function onSaveNow(): Promise<void> {
-  await conference.flush()
-  message.success('已保存')
-}
-
-function onFile(e: Event): void {
-  const input = e.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (!file) return
-  const reader = new FileReader()
-  reader.onload = (ev) => {
-    const text = String(ev.target?.result ?? '')
-    dialog.warning({
-      title: '导入数据',
-      content: '导入将覆盖当前所有会议数据，是否继续？',
-      positiveText: '继续导入',
-      negativeText: '取消',
-      onPositiveClick: async () => {
-        const ok = await conference.importJson(text)
-        if (ok) message.success('已导入')
-        else message.error('文件格式错误或无法解析')
-      },
-    })
-  }
-  reader.readAsText(file, 'utf-8')
-  input.value = ''
+  if (await conference.flush()) message.success('已保存')
+  else message.error('保存失败，请导出会议备份')
 }
 
 function onReset(): void {
@@ -141,8 +122,8 @@ function onReset(): void {
     positiveText: '确定清空',
     negativeText: '取消',
     onPositiveClick: async () => {
-      await conference.resetAll()
-      message.success('已恢复默认设置')
+      if (await conference.resetAll()) message.success('已恢复默认设置')
+      else message.error('无法保存重置后的会议，请检查存储空间')
     },
   })
 }

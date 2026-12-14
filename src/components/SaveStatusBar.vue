@@ -62,8 +62,10 @@
 <script setup lang="ts">
 import { computed, h, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useDialog, useMessage } from 'naive-ui'
+import { useStateImport } from '@/composables/useStateImport'
 import Icon from '@/components/Icon.vue'
-import { markJustReset } from '@/core/mode'
+import { AUTO_ENTER_KEY, clearMode, markJustReset } from '@/core/mode'
+import { useDraftStore } from '@/stores/useDraftStore'
 import { RouterLink } from 'vue-router'
 import { useAuthStore } from '@/stores/useAuthStore'
 import { useUpdateStore } from '@/stores/useUpdateStore'
@@ -71,6 +73,7 @@ import { SAVE_NOTICE_EVERY, useConferenceStore } from '@/stores/useConferenceSto
 import { useSyncStore } from '@/stores/useSyncStore'
 
 const conference = useConferenceStore()
+const { importFromEvent: onFile } = useStateImport()
 const message = useMessage()
 const dialog = useDialog()
 const auth = useAuthStore()
@@ -167,6 +170,7 @@ onUnmounted(() => {
 
 const statusText = computed(() => {
   now.value
+  if (conference.saveStatus === 'error') return '保存失败'
   if (conference.saveStatus === 'saving') return '正在保存'
   const t = conference.state.lastBackupTime
   if (!t) return conference.backupDue ? '5 分钟未备份' : '自动保存已开启'
@@ -175,11 +179,11 @@ const statusText = computed(() => {
   return '刚备份过'
 })
 
-const statusTone = computed(() => (statusText.value.includes('未备份') ? 'warn' : 'quiet'))
+const statusTone = computed(() => (conference.saveStatus === 'error' || statusText.value.includes('未备份') ? 'warn' : 'quiet'))
 
 async function onSave(): Promise<void> {
-  await conference.flush()
-  message.success('已保存')
+  if (await conference.flush()) message.success('已保存')
+  else message.error('保存失败，请导出会议备份')
 }
 
 function onBackup(): void {
@@ -187,16 +191,6 @@ function onBackup(): void {
   message.success('已备份到本地文件')
 }
 
-/**
- * 重置会议。
- *
- * 彻底清空：席位、轮次、草案、纪要、话术进度、计时器、会议信息，
- * 以及本地存档与开屏/模式标记，然后回到最初的模式选择界面。
- *
- * 两步走：
- *   1. 清 localStorage / sessionStorage / IndexedDB
- *   2. 整页重载 —— 所有 store 都是模块级单例，只有重载才能真正归零
- */
 async function onResetMeeting(): Promise<void> {
   dialog.error({
     title: '重置会议',
@@ -206,96 +200,33 @@ async function onResetMeeting(): Promise<void> {
     positiveText: '确认重置',
     negativeText: '取消',
     onPositiveClick: async () => {
+      const sync = useSyncStore()
+      const drafts = useDraftStore()
       try {
-        /*
-         * 先冻结保存，再清数据。
-         *
-         * 否则 reload 触发 pagehide → flushOnHide()，
-         * 会把内存里的旧会议状态又写回 localStorage，
-         * 表现为「重置后切到安理会模式，文件表决里还有通用会议的残留」。
-         */
-        /*
-         * 先把主屏退回「关闭 / 欢迎」状态。
-         *
-         * 主屏是独立窗口，重置只让控制台跳转，主屏完全不知情 ——
-         * 它会继续停在上一场的会议界面（显示计时器、上一场的席位）。
-         * 必须在清数据之前广播 system-exit（此时同步通道还在）。
-         */
-        useSyncStore().closeMain()
-        // 给通道一点时间把消息送出去，再清 localStorage（通道依赖它）
-        await new Promise((r) => setTimeout(r, 120))
-
-        conference.freezeSaves()
-        localStorage.clear()
-        sessionStorage.clear()
-        /*
-         * 必须放在两个 clear 之后。
-         *
-         * markJustReset 写的是 sessionStorage；原先它在 clear 之前调用，
-         * 于是标记刚写进去就被 sessionStorage.clear() 自己抹掉了 ——
-         * 新页面读不到「刚重置」，不会冻结保存，初始化写入就把旧数据带了回来。
-         */
-        markJustReset()
-        if (typeof indexedDB !== 'undefined') {
-          const dbs = await indexedDB.databases?.()
-          if (dbs?.length) {
-            await Promise.all(
-              dbs
-                .map((d) => d.name)
-                .filter((name): name is string => !!name)
-                .map(
-                  (name) =>
-                    new Promise<void>((resolve) => {
-                      const req = indexedDB.deleteDatabase(name)
-                      req.onsuccess = () => resolve()
-                      req.onerror = () => resolve()
-                      req.onblocked = () => resolve()
-                    })
-                )
-            )
-          }
+        if (!(await conference.resetAll())) {
+          message.error('无法保存重置后的会议，请检查存储空间')
+          return
         }
+        conference.freezeSaves()
+        clearMode()
+        drafts.setBoardStage(null)
+        drafts.setP5Preview(null)
+        sessionStorage.removeItem(AUTO_ENTER_KEY)
+        markJustReset()
+        sync.closeMain()
         message.success('已重置，正在返回…')
-        /*
-         * 用 replace 而不是 reload：
-         * reload 会重新执行 App 的 onMounted，
-         * 里面的 validateBoardStage() / useDraftStore 初始化会立刻
-         * 往 localStorage 写回 pkm-draft-board 等键，
-         * 于是「重置后仍有残留」。
-         *
-         * 这里改成跳到一个干净的地址（去掉 hash），
-         * 且保存已被冻结，不会再写入。
-         */
-        window.location.replace(window.location.pathname)
+        // 给同步消息留出发送时间。
+        await new Promise((resolve) => setTimeout(resolve, 120))
+        window.history.replaceState(null, '', window.location.pathname + window.location.search)
+        window.location.reload()
       } catch {
-        message.error('重置失败，请手动清理浏览器数据')
+        conference.unfreezeSaves()
+        message.error('重置失败，请重试')
       }
     },
   })
 }
 
-function onFile(e: Event): void {
-  const input = e.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (!file) return
-  const reader = new FileReader()
-  reader.onload = async (ev) => {
-    const text = String(ev.target?.result ?? '')
-    dialog.warning({
-      title: '导入数据',
-      content: '导入将覆盖当前所有会议数据，是否继续？',
-      positiveText: '继续导入',
-      negativeText: '取消',
-      onPositiveClick: async () => {
-        const ok = await conference.importJson(text)
-        if (ok) message.success('已导入')
-        else message.error('文件格式错误或无法解析')
-      },
-    })
-  }
-  reader.readAsText(file, 'utf-8')
-  input.value = ''
-}
 </script>
 
 <style scoped>

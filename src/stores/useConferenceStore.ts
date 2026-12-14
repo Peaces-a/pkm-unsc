@@ -5,9 +5,8 @@ import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import type { AppState } from '../core/types'
 import { createEmptyState } from '../core/factory'
-import { isRecognizableSave, migrate } from '../core/migration'
+import { isRecognizableSave, migrate, normalizeScripts } from '../core/migration'
 import {
-  clearState,
   loadState,
   parseImportedState,
   persistLocalMirror,
@@ -16,9 +15,10 @@ import {
   serializeState,
 } from '../core/storage'
 import { sendPatch, sendState, sendStateNow, syncHandlers } from '../core/sync'
+import { currentWindowRole } from '../core/windowRole'
 import { downloadBlob, fmtDate, pad2, safeFileName } from '../core/utils'
 
-export type SaveStatus = 'idle' | 'saving' | 'saved' | 'backup-due'
+export type SaveStatus = 'idle' | 'saving' | 'saved' | 'backup-due' | 'error'
 
 /** 自动保存提示的间隔：每 N 次保存提示一次 */
 export const SAVE_NOTICE_EVERY = 10
@@ -51,20 +51,6 @@ export const useConferenceStore = defineStore('conference', () => {
   /** 是否已经收到过远程（控制台）的实时状态：是则慢水合不再用本地旧存档覆盖 */
   let remoteApplied = false
 
-  type WindowRole = 'console' | 'scripts' | 'readonly'
-
-  /**
-   * 窗口角色：同一个开发服务器下可能同时开着控制台、主屏、话术库、小游戏、鸣谢等窗口。
-   * 只有控制台是会议状态的唯一写入方；只读窗口绝不回播，避免用本地状态覆盖会场数据。
-   */
-  function windowRole(): WindowRole {
-    if (typeof window === 'undefined') return 'console'
-    const hash = window.location.hash.replace(/^#/, '')
-    if (hash.startsWith('/scripts')) return 'scripts'
-    if (/^\/(main|main-screen|game|thanks)\b/.test(hash)) return 'readonly'
-    return 'console'
-  }
-
   /**
    * 外部写入：记录对象身份（watcher 据此跳过持久化与回播）。
    * 注意要在赋值之后再取 state.value —— ref 会把普通对象包成响应式代理，
@@ -87,9 +73,10 @@ export const useConferenceStore = defineStore('conference', () => {
 
   async function hydrate(): Promise<void> {
     try {
-      const loaded = await loadState()
+      const loaded = await loadState(currentWindowRole() !== 'readonly')
       // 慢水合竞态：等待本地存档期间若已收到控制台的实时状态，不要用本地旧存档覆盖它
       if (!remoteApplied) markExternal(loaded)
+      saveStatus.value = 'saved'
     } catch (err) {
       /*
        * 读取失败时必须禁止自动保存。
@@ -101,38 +88,44 @@ export const useConferenceStore = defineStore('conference', () => {
        */
       console.error('[conference] 读取本地存档失败，已暂停自动保存以免覆盖原存档', err)
       saveFrozen.value = true
-      saveStatus.value = 'idle'
+      saveStatus.value = 'error'
     } finally {
       hydrated.value = true
-      saveStatus.value = 'saved'
     }
   }
 
   /** 实际落盘：IndexedDB + localStorage 镜像 + 项目根目录 save/ 的 JSON */
-  async function persist(): Promise<void> {
-    await saveState(state.value)
-    void saveStateToDisk(state.value)
+  async function persist(snapshot = state.value): Promise<boolean> {
+    const localSave = saveState(snapshot)
+    // 同步提交当前快照，避免等待 IndexedDB 时读取到另一版状态。
+    const diskSave = currentWindowRole() === 'console' ? saveStateToDisk(snapshot) : false
+    const [localSaved, diskSaved] = await Promise.all([localSave, diskSave])
+    if (!localSaved && !diskSaved) {
+      saveStatus.value = 'error'
+      return false
+    }
     lastSavedAt.value = Date.now()
     saveStatus.value = 'saved'
     saveCount.value++
+    return true
   }
 
   function schedulePersist(): void {
+    if (saveFrozen.value || currentWindowRole() === 'readonly') return
     saveStatus.value = 'saving'
-    if (saveFrozen.value) return
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
       void persist()
     }, 400)
   }
 
-  async function flush(): Promise<void> {
-    if (saveFrozen.value) return
+  async function flush(): Promise<boolean> {
+    if (saveFrozen.value || currentWindowRole() === 'readonly') return false
     if (saveTimer) {
       clearTimeout(saveTimer)
       saveTimer = null
     }
-    await persist()
+    return persist()
   }
 
   function patch(partial: Partial<AppState>): void {
@@ -161,22 +154,14 @@ export const useConferenceStore = defineStore('conference', () => {
     schedulePersist()
   }
 
-  /**
-   * 允许通过 state:patch 同步的字段白名单。
-   *
-   * patch 只用于「话术偏好」这类轻量同步。结构性字段（countries / drafts /
-   * minutes / motions …）绝不能走 patch：它们没有经过 isRecognizableSave + migrate
-   * 的校验，一条 {"payload":{"drafts":"x"}} 就能让读取 activeDraft 的地方抛错白屏。
-   * 而 /api/sync 在同网段内无鉴权，等于开了个远程破坏口子。
-   */
-  const PATCHABLE_KEYS = new Set(['scripts', 'committee', 'session', 'topic'])
-
+  /** 仅同步轻量字段并校验字段类型。 */
   function applyRemotePatch(partial: Partial<AppState>): void {
     const safe: Partial<AppState> = {}
-    for (const [k, v] of Object.entries(partial ?? {})) {
-      if (PATCHABLE_KEYS.has(k) && v !== undefined) {
-        ;(safe as Record<string, unknown>)[k] = v
-      }
+    for (const key of ['committee', 'session', 'topic'] as const) {
+      if (typeof partial[key] === 'string') safe[key] = partial[key]
+    }
+    if (partial.scripts && typeof partial.scripts === 'object' && !Array.isArray(partial.scripts)) {
+      safe.scripts = normalizeScripts(partial.scripts)
     }
     if (!Object.keys(safe).length) return
 
@@ -204,10 +189,17 @@ export const useConferenceStore = defineStore('conference', () => {
     return true
   }
 
-  async function resetAll(): Promise<void> {
-    await clearState()
-    replace(createEmptyState())
-    await flush()
+  async function resetAll(): Promise<boolean> {
+    const wasFrozen = saveFrozen.value
+    freezeSaves()
+    try {
+      const next = createEmptyState()
+      if (!(await persist(next))) return false
+      replace(next)
+      return true
+    } finally {
+      if (!wasFrozen) unfreezeSaves()
+    }
   }
 
   watch(
@@ -219,7 +211,7 @@ export const useConferenceStore = defineStore('conference', () => {
         return
       }
       if (!hydrated.value) return
-      const role = windowRole()
+      const role = currentWindowRole()
       schedulePersist()
       // 话术库只回传脚本偏好；主屏 / 小游戏等只读窗口一律不回播会议状态
       if (role === 'scripts') sendPatch({ scripts: state.value.scripts })
@@ -252,7 +244,7 @@ export const useConferenceStore = defineStore('conference', () => {
 
   /** 页面隐藏 / 关闭前同步落一份 localStorage，避免防抖窗口内丢数据 */
   function flushOnHide(): void {
-    if (saveFrozen.value) return
+    if (saveFrozen.value || currentWindowRole() === 'readonly') return
     if (!hydrated.value) return
     if (saveTimer) {
       clearTimeout(saveTimer)

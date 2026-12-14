@@ -138,6 +138,7 @@ async function call(method: string, body?: unknown, query?: string): Promise<any
     body: body ? JSON.stringify(body) : undefined,
   })
   const data = await res.json().catch(() => ({}))
+  if (res.status === 401) await auth.logout()
   if (!res.ok) throw new Error(data?.error ?? `请求失败（${res.status}）`)
   return data
 }
@@ -180,7 +181,8 @@ async function onSave(): Promise<void> {
     })
     message.success(d.created ? '账号已创建' : '已保存')
     cancelEdit()
-    await load()
+    if (d.username === auth.user?.username) await auth.logout()
+    else await load()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '保存失败'
   } finally {

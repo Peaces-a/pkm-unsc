@@ -1,113 +1,191 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { ServerResponse } from 'node:http'
+import { isIP } from 'node:net'
+import { randomUUID } from 'node:crypto'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { fileURLToPath, URL } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig, type Plugin } from 'vite'
+import { isValidSyncMessage } from './src/core/sync-validation.ts'
 
-/**
- * 开发服务器中间件：把前端存档 JSON 写入项目根目录 `save/`
- * 生产静态部署下不存在该接口，前端会静默回退到 IndexedDB / localStorage。
- */
+
+const SAVE_LIMIT = 20 * 1024 * 1024
+const SYNC_LIMIT = 30 * 1024 * 1024
+const SYNC_HEADERS = { 'X-PKMUN-Sync': '1' }
+
+function isLoopback(req: IncomingMessage): boolean {
+  return /^(?:::1|(?:::ffff:)?127\.\d+\.\d+\.\d+)$/i.test(req.socket.remoteAddress ?? '')
+}
+
+function isSameOrigin(req: IncomingMessage): boolean {
+  if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return false
+  const host = req.headers.host
+  try {
+    if (!host) return false
+    const hostname = new URL('http://' + host).hostname
+    if (hostname !== 'localhost' && !isIP(hostname.replace(/^\[|\]$/g, ''))) return false
+  } catch {
+    return false
+  }
+  const protocol = 'encrypted' in req.socket && req.socket.encrypted ? 'https' : 'http'
+  return req.headers.origin === undefined || req.headers.origin === protocol + '://' + req.headers.host
+}
+
+function reply(res: ServerResponse, status: number): void {
+  res.writeHead(status).end()
+}
+
+async function readJson(req: IncomingMessage, res: ServerResponse, limit: number): Promise<unknown> {
+  if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+    reply(res, 415)
+    return undefined
+  }
+  const chunks: Buffer[] = []
+  let size = 0
+  try {
+    for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      size += bytes.length
+      if (size > limit) {
+        res.setHeader('Connection', 'close')
+        reply(res, 413)
+        req.resume()
+        return undefined
+      }
+      chunks.push(bytes)
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    if (!res.destroyed) reply(res, 400)
+    return undefined
+  }
+}
+
 function pkmSaveApi(): Plugin {
   return {
     name: 'pkm-save-api',
     configureServer(server) {
-      server.middlewares.use('/api/save', (req, res, next) => {
-        if (req.method !== 'POST') return next()
-        let body = ''
-        req.setEncoding('utf8')
-        req.on('data', (chunk) => {
-          body += chunk
-          if (body.length > 20 * 1024 * 1024) req.destroy()
-        })
-        req.on('end', () => {
-          try {
-            const dir = path.resolve(server.config.root, 'save')
-            fs.mkdirSync(dir, { recursive: true })
-            fs.writeFileSync(path.join(dir, 'pkmun-state.json'), body, 'utf8')
-            res.statusCode = 200
-            res.setHeader('Content-Type', 'application/json')
-            res.end(JSON.stringify({ ok: true, file: 'save/pkmun-state.json' }))
-          } catch (err) {
-            res.statusCode = 500
-            res.setHeader('Content-Type', 'application/json')
-            res.end(JSON.stringify({ ok: false, error: String(err) }))
-          }
-        })
+      server.middlewares.use('/api/save', async (req, res) => {
+        if (req.method !== 'POST') return reply(res, 405)
+        if (!isLoopback(req) || !isSameOrigin(req)) return reply(res, 403)
+        const state = await readJson(req, res, SAVE_LIMIT)
+        if (state === undefined) return
+        if (!state || typeof state !== 'object' || !('countries' in state) || !Array.isArray(state.countries)) {
+          return reply(res, 400)
+        }
+        const dir = path.resolve(server.config.root, 'save')
+        const target = path.join(dir, 'pkmun-state.json')
+        const temporary = target + '.' + randomUUID() + '.tmp'
+        try {
+          fs.mkdirSync(dir, { recursive: true })
+          fs.writeFileSync(temporary, JSON.stringify(state, null, 2), { flag: 'wx' })
+          fs.renameSync(temporary, target)
+        } catch (err) {
+          try { fs.rmSync(temporary, { force: true }) } catch { /* 保留原始错误 */ }
+          console.error('[save]', err)
+          return reply(res, 500)
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ ok: true, file: 'save/pkmun-state.json' }))
       })
     },
   }
 }
 
-/**
- * 跨设备同步中转：`GET /api/sync` 为 SSE 长连接，`POST /api/sync` 广播给所有客户端。
- * 同一局域网内的多台电脑可通过本机地址共享主副屏状态。
- */
 function pkmSyncApi(): Plugin {
   return {
     name: 'pkm-sync-api',
     configureServer(server) {
-      const clients = new Set<ServerResponse>()
+      const clients = new Map<ServerResponse, boolean>()
+      let lastProjectionRequest = 0
+      let lastProjectionHeartbeat = 0
+      let pendingProjectionRequest: ReturnType<typeof setTimeout> | undefined
+      function requestProjection() {
+        pendingProjectionRequest = undefined
+        lastProjectionRequest = Date.now()
+        for (const [client, localClient] of clients) {
+          if (!localClient || client.writableLength > 0) continue
+          for (const action of ['request-state', 'request-enter']) {
+            const message = { type: 'command', sender: 'projection-relay', ts: lastProjectionRequest, payload: { action } }
+            client.write('data: ' + JSON.stringify(message) + '\n\n')
+          }
+        }
+      }
 
-      server.middlewares.use('/api/sync', (req, res) => {
+      server.middlewares.use('/api/sync', async (req, res) => {
+        if (!isSameOrigin(req)) return reply(res, 403)
+        const local = isLoopback(req)
         if (req.method === 'HEAD') {
-          res.statusCode = 200
-          res.end()
+          res.writeHead(200, SYNC_HEADERS).end()
           return
         }
-
         if (req.method === 'GET') {
+          if (!local && clients.size >= 32) return reply(res, 503)
           res.writeHead(200, {
+            ...SYNC_HEADERS,
             'Content-Type': 'text/event-stream; charset=utf-8',
             'Cache-Control': 'no-cache, no-transform',
-            Connection: 'keep-alive',
             'X-Accel-Buffering': 'no',
           })
           res.write(': connected\n\n')
-          clients.add(res)
+          clients.set(res, local)
           const ping = setInterval(() => {
-            try {
-              res.write(': ping\n\n')
-            } catch {
-              /* ignore */
-            }
+            if (res.writableLength > 0) res.destroy()
+            else res.write(': ping\n\n')
           }, 15000)
-          req.on('close', () => {
+          res.once('close', () => {
             clearInterval(ping)
             clients.delete(res)
           })
           return
         }
-
-        if (req.method === 'POST') {
-          let body = ''
-          req.setEncoding('utf8')
-          req.on('data', (chunk) => {
-            body += chunk
-            if (body.length > 30 * 1024 * 1024) req.destroy()
-          })
-          req.on('end', () => {
-            for (const client of clients) {
-              try {
-                client.write(`data: ${body}\n\n`)
-              } catch {
-                clients.delete(client)
+        if (req.method !== 'POST') return reply(res, 405)
+        const msg = await readJson(req, res, local ? SYNC_LIMIT : 4096)
+        if (msg === undefined) return
+        if (!isValidSyncMessage(msg)) return reply(res, 400)
+        if (!local) {
+          if (msg.type === 'command' && msg.payload.action === 'heartbeat') {
+            const now = Date.now()
+            if (now - lastProjectionHeartbeat >= 1000) {
+              lastProjectionHeartbeat = now
+              const heartbeat = { type: 'command', sender: 'projection-relay', ts: now, payload: { action: 'heartbeat' } }
+              for (const [client, localClient] of clients) {
+                if (localClient && client.writableLength === 0) {
+                  client.write('data: ' + JSON.stringify(heartbeat) + '\n\n')
+                }
               }
             }
-            res.statusCode = 200
-            res.end('ok')
-          })
-          return
+            return reply(res, 204)
+          }
+          if (msg.type !== 'command' || !['request-state', 'request-enter'].includes(msg.payload.action)) {
+            return reply(res, 403)
+          }
+          if (!pendingProjectionRequest) {
+            const delay = 1000 - (Date.now() - lastProjectionRequest)
+            if (delay > 0) pendingProjectionRequest = setTimeout(requestProjection, delay)
+            else requestProjection()
+          }
+          return reply(res, 204)
         }
 
-        res.statusCode = 405
-        res.end()
+        const frame = 'data: ' + JSON.stringify(msg) + '\n\n'
+        let projectionFrame = frame
+        if (msg.type === 'state:full' || msg.type === 'state:patch') {
+          const { minutes: _minutes, scripts: _scripts, ...projection } = msg.payload
+          projectionFrame = Object.keys(projection).length
+            ? 'data: ' + JSON.stringify({ ...msg, payload: projection }) + '\n\n'
+            : ''
+        }
+        for (const [client, localClient] of clients) {
+          if (client.writableLength > SYNC_LIMIT) client.destroy()
+          else if (localClient) client.write(frame)
+          else if (projectionFrame) client.write(projectionFrame)
+        }
+        reply(res, 204)
       })
     },
   }
 }
-
 
 
 /**
@@ -150,24 +228,15 @@ function pkmApiDev(): Plugin {
       loadServerEnv(server.config.root)
 
       server.middlewares.use('/api', async (req, res, next) => {
-        // 交给上面的 /api/save、/api/sync 先处理
-        if (req.url?.startsWith('/save') || req.url?.startsWith('/sync')) return next()
-
         const url = new URL(req.url ?? '/', 'http://localhost')
-        // /api/login → api/login.ts
         const name = url.pathname.replace(/^\//, '').replace(/\/$/, '')
-        if (!name || !/^[a-zA-Z0-9_-]+$/.test(name)) return next()
+        if (!['login', 'verify', 'admin', 'health', 'ping'].includes(name)) return next()
+        if (!isLoopback(req) || !isSameOrigin(req)) return reply(res, 403)
 
-        let body: unknown = undefined
+        let body: unknown
         if (req.method === 'POST' || req.method === 'PATCH') {
-          const chunks: Buffer[] = []
-          for await (const c of req) chunks.push(c as Buffer)
-          const raw = Buffer.concat(chunks).toString('utf8')
-          try {
-            body = raw ? JSON.parse(raw) : undefined
-          } catch {
-            body = undefined
-          }
+          body = await readJson(req, res, 16 * 1024)
+          if (body === undefined) return
         }
 
         // 模拟 Vercel 的 req / res
@@ -228,6 +297,14 @@ export default defineConfig(({ mode }) => ({
    * 用 mode 区分：vite build --mode electron
    */
   base: mode === 'electron' ? './' : '/',
+  server: {
+    fs: {
+      deny: [
+        '.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**',
+        '**/save/**', '**/.backup/**', '**/scripts/seed-accounts.mjs',
+      ],
+    },
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

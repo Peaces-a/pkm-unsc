@@ -6,6 +6,8 @@
 import { onMounted, onUnmounted } from 'vue'
 import { createDiscreteApi } from 'naive-ui'
 import { useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/useAuthStore'
+import { useStateImport } from '@/composables/useStateImport'
 import { HOTKEY_ROUTES } from '@/router/navGroups'
 import { isAuxWindow } from '@/core/windowRole'
 import { useConferenceStore } from '@/stores/useConferenceStore'
@@ -15,7 +17,7 @@ import { useRoundStore } from '@/stores/useRoundStore'
 import { useTimerStore } from '@/stores/useTimerStore'
 import type { TimerKey } from '@/core/types'
 
-const { message, dialog } = createDiscreteApi(['message', 'dialog'])
+const { message } = createDiscreteApi(['message'])
 
 function timerKeyOf(path: string): TimerKey | null {
   if (path.includes('/gsl')) return 'gsl'
@@ -43,6 +45,8 @@ export function useHotkeys(): void {
   if (isAuxWindow()) return
 
   const router = useRouter()
+  const auth = useAuthStore()
+  const { importViaPicker } = useStateImport()
   const conference = useConferenceStore()
   const timers = useTimerStore()
   const draft = useDraftStore()
@@ -75,38 +79,8 @@ export function useHotkeys(): void {
     return { ok: true, reason: '' }
   }
 
-  function importDialog(): void {
-    const input = document.createElement('input')
-    input.type = 'file'
-    input.accept = '.json'
-    input.style.display = 'none'
-    document.body.appendChild(input)
-    input.onchange = () => {
-      const file = input.files?.[0]
-      if (file) {
-        const reader = new FileReader()
-        reader.onload = (ev) => {
-          const text = String(ev.target?.result ?? '')
-          dialog.warning({
-            title: '导入数据',
-            content: '导入将覆盖当前所有会议数据，是否继续？',
-            positiveText: '继续导入',
-            negativeText: '取消',
-            onPositiveClick: async () => {
-              const ok = await conference.importJson(text)
-              if (ok) message.success('已导入')
-              else message.error('文件格式错误或无法解析')
-            },
-          })
-        }
-        reader.readAsText(file, 'utf-8')
-      }
-      document.body.removeChild(input)
-    }
-    input.click()
-  }
-
   function onKeydown(e: KeyboardEvent): void {
+    if (auth.checking || !auth.authed || !conference.hydrated) return
     const key = (e.key || '').toLowerCase()
     const mod = e.ctrlKey || e.metaKey
 
@@ -116,7 +90,10 @@ export function useHotkeys(): void {
     }
     if (mod && key === 's') {
       e.preventDefault()
-      void conference.flush().then(() => message.success('已保存'))
+      void conference.flush().then((saved) => {
+        if (saved) message.success('已保存')
+        else message.error('保存失败，请导出会议备份')
+      })
       return
     }
     if (mod && key === 'b') {
@@ -127,7 +104,7 @@ export function useHotkeys(): void {
     }
     if (mod && key === 'i') {
       e.preventDefault()
-      importDialog()
+      importViaPicker()
       return
     }
     if (e.altKey && /^[1-9]$/.test(e.key)) {

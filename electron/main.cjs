@@ -8,6 +8,7 @@
 const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
+const { pathToFileURL } = require('node:url')
 
 /*
  * 崩溃日志：打包后没有控制台，Electron 静默退出时无从排查。
@@ -57,8 +58,8 @@ process.on('unhandledRejection', (e) => logCrash('unhandledRejection', e))
  */
 const API_BASE = process.env.PKM_API_BASE || 'https://peace8.dpdns.org'
 
-/** Token 有效期：10 小时（与云端一致，断网时靠它判断） */
-const TOKEN_TTL_MS = 10 * 60 * 60 * 1000
+const indexPath = path.join(__dirname, '..', 'dist', 'index.html')
+const indexUrl = pathToFileURL(indexPath).href
 
 const TOKEN_FILE = () => path.join(app.getPath('userData'), 'auth.bin')
 const META_FILE = () => path.join(app.getPath('userData'), 'auth.json')
@@ -68,35 +69,35 @@ let screenWin = null
 
 /* ---------------- Token 存取（系统密钥加密） ---------------- */
 
+let session = null
+
 function saveAuth(token, user) {
+  session = { token, user }
   try {
-    if (safeStorage.isEncryptionAvailable()) {
-      fs.writeFileSync(TOKEN_FILE(), safeStorage.encryptString(token))
-    } else {
-      // 系统不支持加密时退化为明文（极少见，如某些 Linux 无 keyring）
-      fs.writeFileSync(TOKEN_FILE(), Buffer.from(token, 'utf8'))
-    }
-    fs.writeFileSync(META_FILE(), JSON.stringify(user), 'utf8')
-  } catch (e) {
-    console.error('[auth] 保存凭证失败', e)
+    if (!safeStorage.isEncryptionAvailable()) return
+    fs.writeFileSync(TOKEN_FILE(), safeStorage.encryptString(JSON.stringify(session)))
+    fs.rmSync(META_FILE(), { force: true })
+  } catch (err) {
+    logCrash('saveAuth', err)
   }
 }
 
 function loadAuth() {
+  if (session) return session
   try {
-    if (!fs.existsSync(TOKEN_FILE()) || !fs.existsSync(META_FILE())) return null
-    const buf = fs.readFileSync(TOKEN_FILE())
-    const token = safeStorage.isEncryptionAvailable()
-      ? safeStorage.decryptString(buf)
-      : buf.toString('utf8')
-    const user = JSON.parse(fs.readFileSync(META_FILE(), 'utf8'))
-    return { token, user }
+    if (!safeStorage.isEncryptionAvailable()) return null
+    const decrypted = safeStorage.decryptString(fs.readFileSync(TOKEN_FILE()))
+    if (decrypted.startsWith('{')) return JSON.parse(decrypted)
+    // 旧版加密文件只存令牌。用户信息从同一份令牌读取。
+    const { u: username, role, exp } = JSON.parse(Buffer.from(decrypted.split('.')[0], 'base64url').toString())
+    return { token: decrypted, user: { username, role, exp } }
   } catch {
     return null
   }
 }
 
 function clearAuth() {
+  session = null
   try {
     if (fs.existsSync(TOKEN_FILE())) fs.unlinkSync(TOKEN_FILE())
     if (fs.existsSync(META_FILE())) fs.unlinkSync(META_FILE())
@@ -110,6 +111,7 @@ function clearAuth() {
 async function api(pathname, body) {
   const res = await fetch(`${API_BASE}${pathname}`, {
     method: 'POST',
+    signal: AbortSignal.timeout(8000),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
@@ -119,7 +121,26 @@ async function api(pathname, body) {
 
 /* ---------------- IPC ---------------- */
 
-ipcMain.handle('auth:login', async (_e, username, password) => {
+function handle(channel, listener) {
+  ipcMain.handle(channel, (event, ...args) => {
+    const frame = event.senderFrame
+    if (!mainWin || event.sender !== mainWin.webContents || frame?.parent !== null ||
+        frame.url.split('#')[0] !== indexUrl) throw new Error('不受信任的 IPC 来源')
+    return listener(event, ...args)
+  })
+}
+
+function externalUrl(value) {
+  if (typeof value !== 'string') return null
+  try {
+    const url = new URL(value)
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+handle('auth:login', async (_e, username, password) => {
   try {
     const r = await api('/api/login', { username, password })
     if (!r.ok) return { ok: false, error: r.data?.error || '账号或密码错误' }
@@ -129,21 +150,13 @@ ipcMain.handle('auth:login', async (_e, username, password) => {
       exp: r.data.exp,
     }
     saveAuth(r.data.token, user)
-    /*
-     * 同时把 token 交给渲染进程。
-     *
-     * 账号管理页要用 Authorization: Bearer <token> 调 /api/admin，
-     * 它读的是 localStorage['pkm-auth-token']。
-     * 只把 token 留在主进程的加密文件里，那边会拿到空串 → 401「登录已过期」。
-     * 主进程仍保留加密副本用于启动校验，两者并存。
-     */
     return { ok: true, user, token: r.data.token }
   } catch (e) {
     return { ok: false, error: '无法连接服务器，请检查网络' }
   }
 })
 
-ipcMain.handle('auth:check', async () => {
+handle('auth:check', async () => {
   const saved = loadAuth()
   if (!saved) return { valid: false }
 
@@ -176,18 +189,18 @@ ipcMain.handle('auth:check', async () => {
   return { valid: true, user, token }
 })
 
-ipcMain.handle('auth:logout', async () => {
+handle('auth:logout', async () => {
   clearAuth()
   return { ok: true }
 })
 
 /** 当前客户端版本 */
-ipcMain.handle('app-version', () => app.getVersion())
+handle('app-version', () => app.getVersion())
 
 /** 用系统浏览器打开外链（仅允许 http/https） */
-ipcMain.handle('open-external', async (_e, url) => {
-  const u = String(url || '')
-  if (!/^https?:\/\//i.test(u)) return { ok: false }
+handle('open-external', async (_e, url) => {
+  const u = externalUrl(url)
+  if (!u) return { ok: false }
   await shell.openExternal(u)
   return { ok: true }
 })
@@ -198,9 +211,14 @@ ipcMain.handle('open-external', async (_e, url) => {
  * hash 形如 '#/main' 或 '#/scripts'。
  * 主屏用全屏，其他用普通可调窗口。
  */
-ipcMain.handle('open-window', async (_e, hash) => {
-  const h = String(hash || '').startsWith('#') ? String(hash) : '#' + String(hash || '')
-  const isMain = h.startsWith('#/main')
+handle('open-window', async (_e, hash) => {
+  if (typeof hash !== 'string' || hash.length > 2048) return { ok: false }
+  const h = hash.startsWith('#') ? hash : '#' + hash
+  const route = h.split('?')[0]
+  if (!['#/main', '#/main-screen', '#/scripts', '#/game', '#/game/2048', '#/thanks'].includes(route)) {
+    return { ok: false }
+  }
+  const isMain = route === '#/main' || route === '#/main-screen'
   if (isMain) {
     /* 主屏复用同一个窗口，重复点击不叠窗 */
     if (screenWin && !screenWin.isDestroyed()) {
@@ -224,7 +242,7 @@ ipcMain.handle('open-window', async (_e, hash) => {
       title: 'PKMUN 主屏幕',
       webPreferences: { contextIsolation: true, nodeIntegration: false },
     })
-    await screenWin.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), { hash: h.slice(1) })
+    await screenWin.loadFile(indexPath, { hash: h.slice(1) })
     screenWin.on('closed', () => {
       screenWin = null
     })
@@ -239,12 +257,12 @@ ipcMain.handle('open-window', async (_e, hash) => {
     backgroundColor: '#f7f7f7',
     webPreferences: { contextIsolation: true, nodeIntegration: false },
   })
-  await w.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), { hash: h.slice(1) })
+  await w.loadFile(indexPath, { hash: h.slice(1) })
   return { ok: true }
 })
 
 /** 主屏：独立全屏窗口 */
-ipcMain.handle('open-main-screen', async () => {
+handle('open-main-screen', async () => {
   if (screenWin && !screenWin.isDestroyed()) {
     screenWin.focus()
     return { ok: true }
@@ -263,7 +281,7 @@ ipcMain.handle('open-main-screen', async () => {
       nodeIntegration: false,
     },
   })
-  await screenWin.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
+  await screenWin.loadFile(indexPath, {
     hash: '/main',
   })
   screenWin.on('closed', () => {
@@ -292,24 +310,27 @@ function createMainWindow() {
     },
   })
 
-  const indexPath = path.join(__dirname, '..', 'dist', 'index.html')
   diag('loadFile: ' + indexPath + ' exists=' + fs.existsSync(indexPath))
   mainWin
     .loadFile(indexPath)
     .then(() => diag('loadFile OK'))
     .catch((e) => diag('loadFile FAIL: ' + (e && e.message ? e.message : String(e))))
 
-  // 外链用系统浏览器打开，不在应用内导航
-  mainWin.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) shell.openExternal(url)
-    return { action: 'deny' }
-  })
-
   mainWin.on('closed', () => {
     mainWin = null
     if (screenWin && !screenWin.isDestroyed()) screenWin.close()
   })
 }
+
+app.on('web-contents-created', (_event, contents) => {
+  contents.on('will-navigate', (event) => event.preventDefault())
+  contents.on('will-frame-navigate', (event) => event.preventDefault())
+  contents.setWindowOpenHandler(({ url }) => {
+    const external = externalUrl(url)
+    if (external) void shell.openExternal(external).catch((err) => logCrash('openExternal', err))
+    return { action: 'deny' }
+  })
+})
 
 app.whenReady().then(() => {
   diag('app ready, creating window')
