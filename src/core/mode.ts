@@ -79,16 +79,6 @@ export function clearMode(): void {
   localStorage.removeItem(MODE_KEY)
 }
 
-/** 是否已选过模式（首次启动需要让用户选） */
-export function hasMode(): boolean {
-  try {
-    const v = localStorage.getItem(MODE_KEY)
-    return v === 'unsc' || v === 'general'
-  } catch {
-    return false
-  }
-}
-
 /**
  * 当前是否为安理会模式。
  *
@@ -97,11 +87,6 @@ export function hasMode(): boolean {
  */
 export function isUnsc(): boolean {
   return readMode() === 'unsc'
-}
-
-/** 当前是否为通用模式 */
-export function isGeneral(): boolean {
-  return readMode() === 'general'
 }
 
 /**

@@ -21,7 +21,7 @@ function canUseWebGL(): boolean {
   }
 }
 
-export function detectTier(): AnimationTier {
+function detectTier(): AnimationTier {
   if (detected) return tierRef.value
   detected = true
   if (typeof window === 'undefined') {

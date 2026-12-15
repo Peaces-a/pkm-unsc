@@ -155,7 +155,7 @@ export default async function handler(req, res) {
   const authKey = 'user:' + authName
     const authValue = await redisCall('GET', authKey)
     const current = authValue ? JSON.parse(authValue) : null
-    if (!current || current.disabled || current.session !== payload.session) {
+    if (!current || current.disabled || !payload.session || current.session !== payload.session) {
       return json(res, 401, { error: '登录已过期，请重新登录' })
     }
     if (current.role !== 'admin') return json(res, 403, { error: '仅管理员可访问' })

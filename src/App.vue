@@ -42,20 +42,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import {
   NConfigProvider,
   NDialogProvider,
   NMessageProvider,
   NNotificationProvider,
-  createDiscreteApi,
   dateZhCN,
   zhCN,
   type GlobalThemeOverrides,
 } from 'naive-ui'
 import SplashScreen from '@/components/SplashScreen.vue'
-import LoginView from '@/views/LoginView.vue'
 import { useAuthStore } from '@/stores/useAuthStore'
 import { useConferenceStore } from '@/stores/useConferenceStore'
 import { useSyncStore } from '@/stores/useSyncStore'
@@ -64,6 +62,16 @@ import { useSeatsStore } from '@/stores/useSeatsStore'
 import { AUTO_ENTER_KEY, consumeJustReset } from '@/core/mode'
 import { useHotkeys } from '@/composables/useHotkeys'
 import { MAIN_WINDOW_TARGET, openAppWindow } from '@/core/utils'
+import { dialog } from '@/composables/useUiFeedback'
+
+/*
+ * 登录页改为异步。
+ *
+ * App.vue 里静态 import 会让它进到首屏 index chunk（约 460 KB 的主体包）：
+ * 已登录用户根本不需要登录页，却每次都下载它；
+ * 同时 Vite 会提示「路由里动态导入却也被静态导入 → 拆不出去」。
+ */
+const LoginView = defineAsyncComponent(() => import('@/views/LoginView.vue'))
 
 const conference = useConferenceStore()
 const sync = useSyncStore()
@@ -75,8 +83,13 @@ const auth = useAuthStore()
 const authGateReady = ref(false)
 
 /**
- * 副窗口（主屏 / 话术库 / 小游戏 / 鸣谢）不要求登录：
- * 它们由已登录的控制台打开，且本身是只读展示窗口。
+ * 副窗口（主屏 / 话术库 / 小游戏 / 鸣谢）。
+ *
+ * 桌面端（Electron，file:// 协议）的副窗口不要求登录：它们由主进程打开，
+ * 与主窗口同源共享 localStorage，且没有 preload，无法走 auth.check()。
+ *
+ * 网页版则必须同样经过登录门禁 —— 否则任何人直接打开 /#/main
+ * 就能看到会议内容，或直接打开 /#/scripts 写入话术库。
  */
 const isAuxWindow = computed(
   () =>
@@ -87,8 +100,13 @@ const isAuxWindow = computed(
     route.path.startsWith('/thanks')
 )
 
-/** 是否可以渲染主应用 */
-const canRender = computed(() => isAuxWindow.value || auth.authed)
+/** 桌面端（Electron 的渲染进程都是 file:// 加载） */
+const isDesktopShell = typeof window !== 'undefined' && window.location.protocol === 'file:'
+
+/** 是否可以渲染主应用：已登录，或桌面端副窗口 */
+const canRender = computed(
+  () => auth.authed || (isDesktopShell && isAuxWindow.value)
+)
 
 /**
  * 登录状态一变，开屏状态必须跟着归位。
@@ -141,8 +159,6 @@ const isBareWindow = computed(
 const isControl = computed(() => roleReady.value && !isMainScreen.value && !isBareWindow.value)
 const splashVisible = computed(() => showSplash.value && !isBareWindow.value)
 
-const { dialog } = createDiscreteApi(['dialog'])
-
 useHotkeys()
 
 onMounted(async () => {
@@ -156,7 +172,7 @@ onMounted(async () => {
    * 检查完成后 authGateReady 置 true，界面才渲染，
    * 避免「先闪一下登录页、再跳回主界面」。
    */
-  if (isAuxWindow.value) {
+  if (isDesktopShell && isAuxWindow.value) {
     authGateReady.value = true
   } else {
     await auth.check()

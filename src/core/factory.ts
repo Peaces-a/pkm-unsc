@@ -3,7 +3,6 @@
  * ============================================================ */
 import type {
   AppState,
-  AttendStatus,
   Draft,
   Motion,
   Round,
@@ -15,7 +14,8 @@ import { uid } from './utils'
 import { COUNTRY_DATA } from '../data/countries'
 import { DEFAULT_SEATS } from '../data/defaultSeats'
 
-export function createDefaultSeats(): Seat[] {
+/** 会议初始席位（由国家库生成；仅本模块初始化用） */
+function createDefaultSeats(): Seat[] {
   return COUNTRY_DATA.map(([name, code]) => ({
     id: uid(),
     name,
@@ -54,18 +54,6 @@ export function createRound(kind: RoundKind, opts: Partial<Round> = {}): Round {
     finishedAt: opts.finishedAt ?? null,
     motionId: opts.motionId ?? null,
   }
-}
-
-/** 每种轮次至少一个，且 activeId 必须有效 */
-export function ensureRounds(
-  rounds: Round[],
-  kind: RoundKind
-): { rounds: Round[]; activeId: string } {
-  if (!rounds.length) {
-    const r = createRound(kind, { name: '第 1 轮' })
-    return { rounds: [r], activeId: r.id }
-  }
-  return { rounds, activeId: rounds[0].id }
 }
 
 export function createDraft(index = 1, overrides: Partial<Draft> = {}): Draft {
@@ -138,8 +126,4 @@ export function createEmptyState(): AppState {
   }
 }
 
-export const ATTEND_LABEL: Record<Exclude<AttendStatus, null>, string> = {
-  present: '出席',
-  voting: '出席并投票',
-  absent: '缺席',
-}
+

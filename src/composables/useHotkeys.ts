@@ -4,8 +4,8 @@
  * Alt+1~9 切换页面 · 空格 计时启停 · R 重置 · Esc 关闭动画
  * ============================================================ */
 import { onMounted, onUnmounted } from 'vue'
-import { createDiscreteApi } from 'naive-ui'
 import { useRouter } from 'vue-router'
+import { message } from '@/composables/useUiFeedback'
 import { useAuthStore } from '@/stores/useAuthStore'
 import { useStateImport } from '@/composables/useStateImport'
 import { HOTKEY_ROUTES } from '@/router/navGroups'
@@ -16,8 +16,6 @@ import { useAgendaStore } from '@/stores/useAgendaStore'
 import { useRoundStore } from '@/stores/useRoundStore'
 import { useTimerStore } from '@/stores/useTimerStore'
 import type { TimerKey } from '@/core/types'
-
-const { message } = createDiscreteApi(['message'])
 
 function timerKeyOf(path: string): TimerKey | null {
   if (path.includes('/gsl')) return 'gsl'

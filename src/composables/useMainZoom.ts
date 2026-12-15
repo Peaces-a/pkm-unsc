@@ -10,8 +10,8 @@ import { setStageZoomScale } from '@/three/stageZoom'
  */
 export const MAIN_ZOOM_KEY = 'pkm-main-zoom'
 export const MAIN_ZOOM_STEPS = [1, 1.15, 1.3, 1.5, 1.75, 2] as const
-export const MAIN_ZOOM_MIN = 1
-export const MAIN_ZOOM_MAX = 2
+const MAIN_ZOOM_MIN = 1
+const MAIN_ZOOM_MAX = 2
 
 /** 把任意输入夹取到合法档位（保留两位小数），非法值回落到 1 */
 export function clampMainZoom(value: unknown): number {

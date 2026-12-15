@@ -119,7 +119,14 @@ export default async function handler(req, res) {
 
   try {
     const acc = await getAccount(payload.u)
-    if (!acc || acc.disabled || acc.session !== payload.session) return json(res, 401, { valid: false })
+    /*
+     * 必须同时满足：账号存在、未停用、token 的会话标识与账号当前一致。
+     * 用 !payload.session 挡掉「没有 session 的旧 token」，
+     * 否则新旧字段都缺省时 undefined === undefined 会被误判为通过。
+     */
+    if (!acc || acc.disabled || !payload.session || acc.session !== payload.session) {
+      return json(res, 401, { valid: false })
+    }
     return json(res, 200, { valid: true, username: payload.u, role: acc.role, exp: payload.exp })
   } catch (err) {
     console.error('[verify]', err instanceof Error ? err.message : String(err))

@@ -35,7 +35,7 @@
 
       <p v-if="error" class="gate-msg gate-msg-error">{{ error }}</p>
       <p v-else-if="locked" class="gate-msg gate-msg-error">尝试次数过多，{{ lockLeft }} 秒后可再试</p>
-      <p v-else-if="auth.offline" class="gate-msg">网络不可用，正在使用本地凭证</p>
+      <p v-else-if="auth.offline" class="gate-msg">网络不可用，登录状态待验证；联网后会自动重试</p>
 
       <button class="gate-submit" type="submit" :disabled="busy || locked">
         {{ busy ? '正在校验' : '登 录' }}
@@ -45,7 +45,7 @@
       <p class="gate-foot">
         <span>凭证由云端校验</span>
         <span class="gate-dot" aria-hidden="true" />
-        <span>离线有效期 10 小时</span>
+        <span>{{ isDesktop ? '离线有效期 10 小时' : '网页版需联网验证' }}</span>
       </p>
     </form>
   </div>
@@ -55,8 +55,11 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import logoUrl from '@/assets/logo.jpg'
 import { useAuthStore } from '@/stores/useAuthStore'
+import { isElectron } from '@/core/api'
 
 const auth = useAuthStore()
+/** 桌面端登录成功后可有 10 小时离线有效期；网页版每次都需联网验证 */
+const isDesktop = isElectron()
 
 const username = ref('')
 const password = ref('')

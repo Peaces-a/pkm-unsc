@@ -183,10 +183,25 @@ handle('auth:check', async () => {
         token,
       }
     }
+    if (r.ok) {
+      // 服务端明确答复「凭证无效」：不能落下到离线兜底
+      clearAuth()
+      return { valid: false }
+    }
   } catch {
-    /* 断网：信任本地有效期 */
+    /* 断网：下面按离线处理 */
   }
-  return { valid: true, user, token }
+
+  /*
+   * 离线 / 服务端异常的兜底。
+   *
+   * 本地 auth.bin 里的 user.role 不可全信：能执行代码的本机进程可以用
+   * safeStorage 加密一份「role: admin」的伪造记录写进去。因此离线时只保留
+   * 会议功能所需的登录态，管理员角色必须由服务端 /api/verify 确认。
+   * 网络恢复后渲染进程会重新校验，角色自动恢复。
+   */
+  const offlineUser = user?.role === 'admin' ? { ...user, role: 'user' } : user
+  return { valid: true, user: offlineUser, token, offline: true }
 })
 
 handle('auth:logout', async () => {

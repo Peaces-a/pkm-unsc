@@ -144,7 +144,7 @@ e2e/                  # Playwright 冒烟测试
 ## 6. 数据模型与持久化
 
 - 状态模型：`src/core/types.ts` —— `Seat / Round / Speaker / Motion / Draft / Minute / ScriptItem / TimerState / AppState / SyncMessage`
-- 工厂：`src/core/factory.ts` —— `createDefaultSeats / createRound / createDraft / createMotion / createEmptyState`
+- 工厂：`src/core/factory.ts` —— `createRound / createDraft / createMotion / createEmptyState`
 - 持久化：`src/core/storage.ts` —— Dexie(IndexedDB，主存) + `localStorage` 兼容镜像 + 项目根目录 `save/pkmun-state.json`
 - 国旗：`flagUrl(code, width)` → **本地文件** `public/flags/w{40,80,160,320}/<码>.png`
   —— 四档尺寸按需取用（图标 40 / 动画里"下一位"小图 80 / 主屏当前发言 160 / 发言大动画与点名闪现 320），
@@ -190,7 +190,7 @@ e2e/                  # Playwright 冒烟测试
 ## 7. 点名前置门禁
 
 - `AppState.rollcallDone` / `rollcallDoneAt` 记录点名完成状态
-- `router/gate.ts`：`GATED_SEGMENTS = gsl, mod, unmod, motion, draft, timer`
+- `router/gate.ts`：`GATED_SEGMENTS = gsl, mod, unmod, draft, timer`（另有 `GATED_OPTIONAL = motion`，仅安理会模式）
 - `ControlPanelView` 监听路由 + 点名状态，命中受控页且未完成时 `replace('/rollcall')` 并提示
 - `GroupNav` 对锁定项显示 🔒
 - 席位名单变化（勾选 / 增删 / 全选 / 清空 / 恢复默认）与「重置」会使点名失效

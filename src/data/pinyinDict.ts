@@ -110,5 +110,4 @@ export function charReadings(ch: string): string[] {
   return getDict().get(ch) ?? []
 }
 
-/** 字典收录的汉字数（自检用） */
-export const PINYIN_CHAR_COUNT = 8105
+

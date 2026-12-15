@@ -1,5 +1,5 @@
 /* POST /api/login — 完全自包含（Vercel 不打包本地 import） */
-import { createHash, createHmac } from 'node:crypto'
+import { createHash, createHmac, randomUUID } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import Redis from 'ioredis'
 
@@ -121,8 +121,23 @@ export default async function handler(req, res) {
     const ok = await bcrypt.compare(password, acc.hash)
     if (!ok) return json(res, 401, { error: '账号或密码错误' })
 
+    /*
+     * 会话标识：账号被禁用、改密、降级时都会轮换。
+     *
+     * 旧账号里没有 session 字段 —— 若不补，token 里就没有 session，
+     * 而校验端拿 undefined 与 undefined 比较会「相等」，
+     * 等于「凭证轮换后旧会话立即失效」这条保护对旧账号完全不生效。
+     * 这里首次登录时补一个并写回，以后每次改密都会换新的。
+     */
+    let session = typeof acc.session === 'string' && acc.session ? acc.session : ''
+    if (!session) {
+      session = randomUUID()
+      acc.session = session
+      await redisCall('SET', 'user:' + username, JSON.stringify(acc))
+    }
+
     const exp = Date.now() + TOKEN_TTL_MS
-    const token = signToken({ u: username, exp, role: acc.role, session: acc.session })
+    const token = signToken({ u: username, exp, role: acc.role, session })
     return json(res, 200, { token, exp, role: acc.role, username })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)

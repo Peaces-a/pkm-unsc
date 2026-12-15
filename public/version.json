@@ -1,12 +1,16 @@
 {
-  "version": "1.1.1",
-  "date": "2026-12-14",
+  "version": "1.1.2",
+  "date": "2026-12-15",
   "url": "https://github.com/Peaces-a/pkm-unsc/releases/latest",
-  "download": "https://github.com/Peaces-a/pkm-unsc/releases/download/v1.1.1/PKMUN-Setup-1.1.1.exe",
+  "download": "https://github.com/Peaces-a/pkm-unsc/releases/download/v1.1.2/PKMUN-Setup-1.1.2.exe",
   "notes": [
-    "账号管理：受保护账号 Peace 不可删除、停用或降级",
-    "账号管理：列表显示「受保护」标记，相关按钮置灰",
-    "新增 10 条账号保护回归测试"
+    "安全：修复网页版登录绕过——伪造本地凭证并让校验失败即可进入管理员界面",
+    "安全：网页版主屏、话术库等副窗口同样需要登录后访问",
+    "安全：首次登录补齐会话标识，凭证轮换后旧会话立即失效",
+    "安全：桌面端离线时管理员角色须由服务端确认",
+    "性能：会议纪要图表按需加载，首屏更轻",
+    "性能：登录页异步加载，清理重复的弹层实例与未使用依赖",
+    "修复：桌面端服务端明确拒绝凭证时不再误入离线兜底"
   ],
-  "size": "142 MB"
+  "size": "141 MB"
 }

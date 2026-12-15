@@ -49,7 +49,7 @@ function asset(p: string): string {
 export const UN_FLAG_URL = asset('flag-un.svg')
 
 /** 本地国旗尺寸档位：public/flags/w{40,80,160,320}/<码>.png */
-export const FLAG_SIZES = [40, 80, 160, 320] as const
+const FLAG_SIZES = [40, 80, 160, 320] as const
 
 /**
  * 国家码 → 国旗地址（**本地文件**，构建后随 dist 一起发布，断网也能显示）。

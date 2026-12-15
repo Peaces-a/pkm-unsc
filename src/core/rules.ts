@@ -23,11 +23,6 @@ export function usesCouncilRules(): boolean {
   return isUnsc()
 }
 
-/** 法定出席人数：安理会 9，通用模式 1（无门槛） */
-export function quorumNeed(): number {
-  return isUnsc() ? COUNCIL_QUORUM : 1
-}
-
 /**
  * 整份/单条表决结果判定。
  *
@@ -46,19 +41,5 @@ export function judgeVote(input: {
     return input.yea >= COUNCIL_PASS_VOTES ? 'pass' : 'fail'
   }
   return input.yea > input.nay ? 'pass' : 'fail'
-}
-
-/** 动议结果判定：安理会按各自门槛，通用模式一律简单多数 */
-export function judgeMotion(input: {
-  yea: number
-  nay: number
-  /** 安理会模式下的门槛信息 */
-  threshold: 'fixed9' | 'simple'
-  need: number
-  base: number
-}): boolean {
-  if (!isUnsc()) return input.yea > input.nay
-  if (input.threshold === 'fixed9') return input.yea >= 9
-  return input.base > 0 && input.yea >= input.need
 }
 

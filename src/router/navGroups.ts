@@ -81,9 +81,6 @@ export function buildNavGroups(): NavGroup[] {
 ]
 }
 
-/** 兼容旧引用：按当前模式实时计算 */
-export const NAV_GROUPS: NavGroup[] = buildNavGroups()
-
 /** 旧版 Alt+1~9 顺序对应（用于快捷键跳转） */
 export const HOTKEY_ROUTES: string[] = [
   '/setup',

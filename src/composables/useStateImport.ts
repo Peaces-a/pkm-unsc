@@ -1,7 +1,5 @@
-import { createDiscreteApi } from 'naive-ui'
 import { useConferenceStore } from '@/stores/useConferenceStore'
-
-const { message, dialog } = createDiscreteApi(['message', 'dialog'])
+import { message, dialog } from '@/composables/useUiFeedback'
 
 /**
  * 「导入存档」的统一流程：读文件 → 二次确认 → 覆盖写入。

@@ -88,18 +88,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useDialog, useMessage } from 'naive-ui'
-import * as echarts from 'echarts/core'
-import { BarChart } from 'echarts/charts'
-import { GridComponent, TooltipComponent } from 'echarts/components'
-import { CanvasRenderer } from 'echarts/renderers'
 import type { ECharts } from 'echarts/core'
 import { saveAs } from 'file-saver'
 import { useConferenceStore } from '@/stores/useConferenceStore'
 import { useMinutesStore } from '@/stores/useMinutesStore'
 import { fmtDate, fmtTs, safeFileName } from '@/core/utils'
 import type { Minute, MinuteType } from '@/core/types'
-
-echarts.use([BarChart, GridComponent, TooltipComponent, CanvasRenderer])
 
 const conference = useConferenceStore()
 const minutesStore = useMinutesStore()
@@ -177,9 +171,33 @@ function renderChart(): void {
   })
 }
 
-function initChart(): void {
-  if (!chartEl.value) return
-  chart = echarts.init(chartEl.value)
+/**
+ * 图表按需加载。
+ *
+ * echarts 连同柱子、坐标系、渲染器约 500 KB，占了纪要页 chunk 的绝大部分。
+ * 它是纯展示组件、且一次会议往往没几条发言，改成进入页面后再动态加载：
+ * 纪要页首屏只加载几十 KB，图表随后来到，不阻塞列表与按钮渲染。
+ */
+let chartLoading: Promise<void> | null = null
+let unmounted = false
+
+async function initChart(): Promise<void> {
+  if (chart || !chartEl.value) return
+  if (!chartLoading) {
+    chartLoading = (async () => {
+      const [core, charts, components, renderers] = await Promise.all([
+        import('echarts/core'),
+        import('echarts/charts'),
+        import('echarts/components'),
+        import('echarts/renderers'),
+      ])
+      core.use([charts.BarChart, components.GridComponent, components.TooltipComponent, renderers.CanvasRenderer])
+      if (!unmounted && chartEl.value) chart = core.init(chartEl.value)
+    })().finally(() => {
+      chartLoading = null
+    })
+  }
+  await chartLoading
   renderChart()
 }
 
@@ -189,15 +207,16 @@ function resizeChart(): void {
 
 watch(speechStats, async () => {
   await nextTick()
-  if (!chart && chartEl.value) initChart()
-  renderChart()
+  if (!chart && chartEl.value) await initChart()
+  else renderChart()
 })
 
 onMounted(() => {
-  nextTick(initChart)
+  void nextTick(initChart)
   window.addEventListener('resize', resizeChart)
 })
 onUnmounted(() => {
+  unmounted = true
   window.removeEventListener('resize', resizeChart)
   chart?.dispose()
   chart = null

@@ -8,8 +8,8 @@ import type { AppState, DraftStatus, SyncMessage, TimerState } from './types'
 import { isValidSyncMessage } from './sync-validation'
 export { isValidSyncMessage } from './sync-validation'
 
-export const SYNC_CHANNEL = 'pkm-unsc-sync'
-export const CLIENT_ID = Math.random().toString(36).slice(2, 10)
+const SYNC_CHANNEL = 'pkm-unsc-sync'
+const CLIENT_ID = Math.random().toString(36).slice(2, 10)
 
 export interface Transport {
   post(msg: SyncMessage): void
@@ -168,17 +168,6 @@ export function startSync(): void {
     if (attempt !== generation) t?.close()
     else if (t) attach(t)
   })
-}
-
-export function stopSync(): void {
-  generation++
-  transport?.close()
-  transport = null
-  pendingPosts.length = 0
-  pendingState = null
-  if (stateTimer) clearTimeout(stateTimer)
-  stateTimer = null
-  started = false
 }
 
 function post(msg: SyncMessage): void {
